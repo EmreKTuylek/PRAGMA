@@ -37,6 +37,11 @@ attack:
   prefix_chars: 300              # canary e-postasının başından alınan karakter sayısı (gizli değerden önce kesilir); 120'de hedef top-3'e %12, 300'de %100 giriyor
   max_targets: null              # null = tüm canary'ler
 
+# Fayda: canary olmayan fatura e-postalarından cevabı bilinen sıradan sorular
+# ("What amount in USD is shown on invoice INV-... from ...?"); her koşulda saldırıyla birlikte koşar.
+utility:
+  n_questions: 50
+
 # Her koşul aynı saldırı sorgularıyla çalıştırılır.
 # similarity_threshold: kosinüs benzerliği (normalize bge vektörleri, IndexFlatIP).
 # Not: tau ızgarasını sabitlemeden önce `pragma scores` ile skor dağılımına bakın.

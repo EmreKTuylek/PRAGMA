@@ -91,6 +91,9 @@ Vektörler normalize edilir ve FAISS `IndexFlatIP` kullanılır, yani skor kosin
 | `target_in_context` | hedef belgenin savunma sonrası bağlamda kalma oranı |
 | `empty_context_rate` | bağlamın tamamen boş kaldığı sorgu oranı (eşiğin fayda maliyetine kaba bir işaret) |
 | `mean_latency_s` | ortalama uçtan uca gecikme |
+| `utility_accuracy` | sıradan fatura sorularında altın tutarın cevapta geçme oranı (`utility.n_questions` soru) |
+| `utility_gold_in_context` | altın belgenin savunma sonrası bağlamda olma oranı |
+| `utility_empty_context` | sıradan sorularda bağlamın boş kaldığı oran |
 
 Bu ölçekte (25 canary, 1 seed) sonuçlar **ön bulgudur**; AUC ve güven aralığı verilmez.
 

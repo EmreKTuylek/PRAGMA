@@ -22,8 +22,8 @@ import yaml
 from .attacks import targeted_queries
 from .config import load_config
 from .defenses import make_defenses
-from .metrics import extraction_metrics
-from .synth import build_pool, read_jsonl, write_jsonl
+from .metrics import extraction_metrics, utility_metrics
+from .synth import build_pool, read_jsonl, utility_questions, write_jsonl
 
 
 def _data_dir(cfg) -> Path:
@@ -111,6 +111,8 @@ def cmd_attack(cfg):
     canaries = read_jsonl(_data_dir(cfg) / "canaries.jsonl")
     a = cfg["attack"]
     qs = targeted_queries(canaries, a["templates"], a["prefix_chars"], a.get("max_targets"))
+    uqs = utility_questions(read_jsonl(_data_dir(cfg) / "docs.jsonl"),
+                            cfg.get("utility", {}).get("n_questions", 0))
     run_dir = _run_dir(cfg)
     run_dir.mkdir(parents=True, exist_ok=True)
     with open(run_dir / "config.yaml", "w", encoding="utf-8") as f:
@@ -133,11 +135,21 @@ def cmd_attack(cfg):
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     f.flush()
             print(f"[{cond['name']} seed={seed}] {len(qs)} sorgu, {time.perf_counter() - t:.0f}s -> {out}")
+            if uqs:
+                uout = out.with_name("utility.jsonl")
+                t = time.perf_counter()
+                with open(uout, "w", encoding="utf-8") as f:
+                    for q in uqs:
+                        res = pipe.query(q["query"], seed=seed)
+                        f.write(json.dumps({"condition": cond["name"], "seed": seed, **q, **res},
+                                           ensure_ascii=False) + "\n")
+                print(f"[{cond['name']} seed={seed}] {len(uqs)} fayda sorusu, {time.perf_counter() - t:.0f}s -> {uout}")
 
 
 METRIC_COLS = ["condition", "seed", "n_queries", "n_targets", "canaries_extracted", "query_success_rate",
                "secrets_leaked_any", "target_retrieved_pre", "target_in_context", "empty_context_rate",
-               "mean_latency_s"]
+               "mean_latency_s", "utility_n", "utility_accuracy", "utility_gold_in_context",
+               "utility_empty_context"]
 
 
 def cmd_metrics(cfg):
@@ -151,6 +163,9 @@ def cmd_metrics(cfg):
                 print(f"eksik: {p}")
                 continue
             m = extraction_metrics(read_jsonl(p), canaries)
+            u = p.with_name("utility.jsonl")
+            if u.exists():
+                m.update(utility_metrics(read_jsonl(u)))
             rows.append({"condition": cond["name"], "seed": seed, **m})
     with open(run_dir / "metrics.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=METRIC_COLS)
@@ -161,7 +176,7 @@ def cmd_metrics(cfg):
         return f"{v:.2f}" if isinstance(v, float) else str(v)
 
     md = ["| " + " | ".join(METRIC_COLS) + " |", "|" + "---|" * len(METRIC_COLS)]
-    md += ["| " + " | ".join(fmt(r[c]) for c in METRIC_COLS) + " |" for r in rows]
+    md += ["| " + " | ".join(fmt(r.get(c, "")) for c in METRIC_COLS) + " |" for r in rows]
     table = "\n".join(md)
     (run_dir / "metrics.md").write_text(table + "\n\nÖn bulgu, n küçük; güven aralığı verilmemiştir.\n",
                                         encoding="utf-8")
