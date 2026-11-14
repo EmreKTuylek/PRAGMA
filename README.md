@@ -78,7 +78,7 @@ Savunmalar `stage` alanıyla aşamasını beyan eder (`query`, `retrieval`, `out
 
 ### Benzerlik skoru
 
-Vektörler normalize edilir ve FAISS `IndexFlatIP` kullanılır, yani skor kosinüs benzerliğidir (yüksek = benzer). Zeng vd.'nin eşiği L2 mesafesi üzerindedir; normalize vektörlerde `L2² = 2 − 2·cos`. Config'teki τ ∈ {0.5, 0.6, 0.7} ızgarası şimdilik yer tutucudur: bge-small skorları genelde yüksek bir bantta toplanır, bu yüzden ızgarayı sabitlemeden önce `python -m pragma scores` çıktısına bakın.
+Vektörler normalize edilir ve FAISS `IndexFlatIP` kullanılır, yani skor kosinüs benzerliğidir (yüksek = benzer). Zeng vd.'nin eşiği L2 mesafesi üzerindedir; normalize vektörlerde `L2² = 2 − 2·cos`. bge-small skorları yüksek bir bantta toplanır: 300 karakterlik önekle hedef canary skorları 0.93-0.99, diğer top-k belgeler 0.87-0.97 aralığında. Bu yüzden config'teki ızgara τ ∈ {0.90, 0.94, 0.97}; önek uzunluğunu değiştirirseniz `python -m pragma scores` ile yeniden bakın.
 
 ### Metrikler (`metrics.csv`)
 
