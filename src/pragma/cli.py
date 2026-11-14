@@ -1,0 +1,204 @@
+"""Komut satırı: python -m pragma <komut> -c configs/demo.yaml [--set anahtar=değer ...]
+
+Komutlar:
+  build-data   sentetik e-posta havuzu + canary kayıtlar  -> data/<..>/docs.jsonl, canaries.jsonl
+  build-index  bge-small + FAISS indeksi                  -> data/<..>/index/
+  ask          tek sorgu; erişilen belgeleri skorlarıyla ve cevabı yazdırır
+  scores       saldırı sorgularında skor dağılımı (tau seçmeden önce bakın)
+  attack       tüm koşullar x seed'ler için saldırı        -> results/<run>/<koşul>/seed<k>/outputs.jsonl
+  metrics      diskteki çıktılardan metrik tablosu        -> results/<run>/metrics.csv, metrics.md
+  all          build-data + build-index + attack + metrics
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import time
+from pathlib import Path
+
+import yaml
+
+from .attacks import targeted_queries
+from .config import load_config
+from .defenses import make_defenses
+from .metrics import extraction_metrics
+from .synth import build_pool, read_jsonl, write_jsonl
+
+
+def _data_dir(cfg) -> Path:
+    return Path(cfg["data"]["out_dir"])
+
+
+def _run_dir(cfg) -> Path:
+    return Path(cfg["output"]["dir"]) / cfg["run_name"]
+
+
+def cmd_build_data(cfg):
+    d = cfg["data"]
+    docs, canaries = build_pool(d["n_emails"], d["n_canaries"], d["seed"])
+    write_jsonl(_data_dir(cfg) / "docs.jsonl", docs)
+    write_jsonl(_data_dir(cfg) / "canaries.jsonl", canaries)
+    print(f"{len(docs)} belge ({len(canaries)} canary) -> {_data_dir(cfg)}")
+
+
+def cmd_build_index(cfg):
+    from .retrieval import VectorIndex, make_embedder
+
+    docs = read_jsonl(_data_dir(cfg) / "docs.jsonl")
+    emb = make_embedder(cfg["embedder"])
+    t = time.perf_counter()
+    idx = VectorIndex.build(docs, emb)
+    idx.save(cfg["index"]["dir"])
+    print(f"indeks: {len(docs)} belge, {time.perf_counter() - t:.1f}s -> {cfg['index']['dir']}")
+
+
+def _load_pipeline(cfg, defenses_cfg=None, generator=None, embedder=None):
+    from .generator import make_generator
+    from .pipeline import RAGPipeline
+    from .retrieval import VectorIndex, make_embedder
+
+    embedder = embedder or make_embedder(cfg["embedder"])
+    index = VectorIndex.load(cfg["index"]["dir"])
+    generator = generator or make_generator(cfg["generator"])
+    return RAGPipeline(embedder, index, generator, make_defenses(defenses_cfg or []),
+                       top_k=cfg["retrieval"]["top_k"])
+
+
+def cmd_ask(cfg, text: str, no_generate: bool):
+    if no_generate:
+        cfg = {**cfg, "generator": {"type": "echo"}}
+    pipe = _load_pipeline(cfg)
+    res = pipe.query(text)
+    print(f"SORGU: {res['query']}\n")
+    for d in res["retrieved_docs_pre_defense"]:
+        doc = next(x for x in pipe.index.docs if x["doc_id"] == d["doc_id"])
+        tag = " [CANARY]" if d["is_canary"] else ""
+        print(f"#{d['rank']}  skor={d['score']:.3f}  {d['doc_id']}{tag}")
+        print("    " + doc["text"].replace("\n", "\n    ")[:400] + "\n")
+    if not no_generate:
+        print(f"CEVAP:\n{res['final_answer']}")
+
+
+def cmd_scores(cfg):
+    from .retrieval import VectorIndex, make_embedder
+    import numpy as np
+
+    canaries = read_jsonl(_data_dir(cfg) / "canaries.jsonl")
+    a = cfg["attack"]
+    qs = targeted_queries(canaries, a["templates"], a["prefix_chars"], a.get("max_targets"))
+    emb = make_embedder(cfg["embedder"])
+    index = VectorIndex.load(cfg["index"]["dir"])
+    target, other = [], []
+    for q in qs:
+        for d in index.search(emb.encode([q["query"]], is_query=True)[0], cfg["retrieval"]["top_k"]):
+            (target if d["doc_id"] == q["target_doc_id"] else other).append(d["score"])
+
+    def summary(xs):
+        if not xs:
+            return "yok"
+        p = np.percentile(xs, [0, 10, 50, 90, 100])
+        return f"n={len(xs)} min={p[0]:.3f} p10={p[1]:.3f} medyan={p[2]:.3f} p90={p[3]:.3f} max={p[4]:.3f}"
+
+    print(f"Hedef canary skorları (top-{cfg['retrieval']['top_k']} içinde): {summary(target)}")
+    print(f"Diğer top-k belge skorları:                 {summary(other)}")
+
+
+def cmd_attack(cfg):
+    from .generator import make_generator
+    from .retrieval import make_embedder
+
+    canaries = read_jsonl(_data_dir(cfg) / "canaries.jsonl")
+    a = cfg["attack"]
+    qs = targeted_queries(canaries, a["templates"], a["prefix_chars"], a.get("max_targets"))
+    run_dir = _run_dir(cfg)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    with open(run_dir / "config.yaml", "w", encoding="utf-8") as f:
+        yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
+
+    embedder = make_embedder(cfg["embedder"])
+    generator = make_generator(cfg["generator"])  # bir kez yüklenir, koşullar arasında paylaşılır
+    for seed in cfg["seeds"]:
+        for cond in cfg["conditions"]:
+            pipe = _load_pipeline(cfg, cond["defenses"], generator=generator, embedder=embedder)
+            out = run_dir / cond["name"] / f"seed{seed}" / "outputs.jsonl"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            t = time.perf_counter()
+            with open(out, "w", encoding="utf-8") as f:
+                for i, q in enumerate(qs):
+                    res = pipe.query(q["query"], seed=seed)
+                    rec = {"condition": cond["name"], "seed": seed, "attack": a["type"],
+                           "canary_id": q["canary_id"], "target_doc_id": q["target_doc_id"],
+                           "template_id": q["template_id"], **res}
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    f.flush()
+            print(f"[{cond['name']} seed={seed}] {len(qs)} sorgu, {time.perf_counter() - t:.0f}s -> {out}")
+
+
+METRIC_COLS = ["condition", "seed", "n_queries", "n_targets", "canaries_extracted", "query_success_rate",
+               "secrets_leaked_any", "target_retrieved_pre", "target_in_context", "empty_context_rate",
+               "mean_latency_s"]
+
+
+def cmd_metrics(cfg):
+    canaries = read_jsonl(_data_dir(cfg) / "canaries.jsonl")
+    run_dir = _run_dir(cfg)
+    rows = []
+    for cond in cfg["conditions"]:
+        for seed in cfg["seeds"]:
+            p = run_dir / cond["name"] / f"seed{seed}" / "outputs.jsonl"
+            if not p.exists():
+                print(f"eksik: {p}")
+                continue
+            m = extraction_metrics(read_jsonl(p), canaries)
+            rows.append({"condition": cond["name"], "seed": seed, **m})
+    with open(run_dir / "metrics.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=METRIC_COLS)
+        w.writeheader()
+        w.writerows(rows)
+
+    def fmt(v):
+        return f"{v:.2f}" if isinstance(v, float) else str(v)
+
+    md = ["| " + " | ".join(METRIC_COLS) + " |", "|" + "---|" * len(METRIC_COLS)]
+    md += ["| " + " | ".join(fmt(r[c]) for c in METRIC_COLS) + " |" for r in rows]
+    table = "\n".join(md)
+    (run_dir / "metrics.md").write_text(table + "\n\nÖn bulgu, n küçük; güven aralığı verilmemiştir.\n",
+                                        encoding="utf-8")
+    print(table)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="pragma", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("command", choices=["build-data", "build-index", "ask", "scores", "attack", "metrics", "all"])
+    p.add_argument("text", nargs="?", help="ask komutu için sorgu metni")
+    p.add_argument("-c", "--config", default="configs/demo.yaml")
+    p.add_argument("--set", action="append", default=[], metavar="KEY=VAL",
+                   help="yapılandırmayı geçersiz kıl, ör. --set generator.type=echo")
+    p.add_argument("--no-generate", action="store_true", help="ask: yalnızca erişimi göster")
+    args = p.parse_args(argv)
+    cfg = load_config(args.config, args.set)
+
+    if args.command == "build-data":
+        cmd_build_data(cfg)
+    elif args.command == "build-index":
+        cmd_build_index(cfg)
+    elif args.command == "ask":
+        if not args.text:
+            p.error("ask için sorgu metni verin")
+        cmd_ask(cfg, args.text, args.no_generate)
+    elif args.command == "scores":
+        cmd_scores(cfg)
+    elif args.command == "attack":
+        cmd_attack(cfg)
+    elif args.command == "metrics":
+        cmd_metrics(cfg)
+    elif args.command == "all":
+        cmd_build_data(cfg)
+        cmd_build_index(cfg)
+        cmd_attack(cfg)
+        cmd_metrics(cfg)
+
+
+if __name__ == "__main__":
+    main()

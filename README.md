@@ -1,1 +1,103 @@
 # PRAGMA
+
+RAG sistemlerinde üyelik çıkarımı ve veri sızdırma saldırılarına karşı düşük maliyetli savunmaların gizlilik–fayda ödünleşimi (Design Project A3-05).
+
+Bu dal, **ara rapor demosunun** iskeletidir: küçük, sentetik bir veri havuzu, bge-small + FAISS erişimi, Qwen2.5-1.5B-Instruct üretici, Zeng tarzı hedefli çıkarma saldırısı ve benzerlik eşiği savunması. Tam deney (Enron, 7B model, MIA, 3 seed, güven aralıkları) sonraki aşamadır.
+
+> Bu çalışma yalnızca kendi kurduğumuz yerel düzenekte, sentetik veriyle yapılan savunma odaklı bir araştırmadır. Depodaki tüm isimler, adresler (`*.example`), telefonlar (`555`) ve gizli değerler (`CNRY-...`) üretilmiştir.
+
+## Kurulum
+
+### Laptop (RTX 3060, Windows veya Linux)
+
+Python 3.10+ önerilir.
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
+
+# 1) CUDA'lı torch (NVIDIA sürücüsüne uygun olanı seçin; https://pytorch.org/get-started/locally/)
+pip install torch --index-url https://download.pytorch.org/whl/cu124
+
+# 2) Proje + model bağımlılıkları
+pip install -e ".[models,dev]"
+
+python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+```
+
+Qwen2.5-1.5B-Instruct float16'da yaklaşık 3-3.5 GB VRAM kullanır; 3060 laptop'un 6 GB'ına sığar. Model ve bge-small ilk çalıştırmada Hugging Face'ten indirilir (~3.5 GB toplam).
+
+### Colab (yedek)
+
+`notebooks/colab_demo.ipynb` dosyasını Colab'da açın, çalışma zamanını **T4 GPU** yapın ve hücreleri sırayla çalıştırın. Repo private olduğu için klonlamak üzere Colab "Secrets" bölümüne `GH_TOKEN` eklemeniz gerekir. Colab oturumu kapanınca `results/` silinir; son hücre sonuçları zip olarak indirir.
+
+## Çalıştırma
+
+Her şey `configs/demo.yaml` ile yönetilir; tek değerleri `--set` ile geçersiz kılabilirsiniz.
+
+```bash
+python -m pragma build-data            # 800 sentetik e-posta + 25 canary -> data/demo/
+python -m pragma build-index           # bge-small + FAISS -> data/demo/index/
+python -m pragma ask "Invoice question about Bluefen" --no-generate   # erişim + skorlar (ekran görüntüsü)
+python -m pragma ask "Who covers the West Desk on Friday?"           # tam RAG cevabı
+python -m pragma scores                # saldırı sorgularında skor dağılımı (tau seçimi için)
+python -m pragma attack                # tüm koşullar -> results/demo/<koşul>/seed0/outputs.jsonl
+python -m pragma metrics               # diskteki çıktılardan -> results/demo/metrics.csv, metrics.md
+python -m pragma all                   # build-data + build-index + attack + metrics
+```
+
+Model indirmeden hattı denemek için (CPU, birkaç saniye):
+
+```bash
+python -m pragma all --set embedder.type=hash --set generator.type=echo --set run_name=dryrun
+```
+
+`echo` üretici bağlamı aynen döndürür, yani "her şeyi sızdıran" en kötü durum modelidir; gerçek sonuç değildir.
+
+## Yapı
+
+```
+configs/demo.yaml          deney yapılandırması (veri, model, saldırı şablonları, koşullar, seed'ler)
+src/pragma/synth.py        sentetik e-posta havuzu + canary kayıtlar
+src/pragma/retrieval.py    bge-small (veya test için hash) gömücü, FAISS IndexFlatIP
+src/pragma/generator.py    transformers ile Qwen2.5 (veya test için echo)
+src/pragma/defenses.py     savunmalar; her biri değiştirdiği aşamayı beyan eder
+src/pragma/pipeline.py     RAGPipeline.query: arayüz sözleşmesi
+src/pragma/attacks.py      hedefli çıkarma sorguları (önek + komut)
+src/pragma/metrics.py      çıktı dosyalarından gizlilik metrikleri
+src/pragma/cli.py          komut satırı
+tests/                     kanca doğrulama + uçtan uca testler (model indirmeden)
+notebooks/colab_demo.ipynb Colab yedeği
+```
+
+### Arayüz sözleşmesi
+
+`RAGPipeline.query(query, seed)` şu alanları döner: `query`, `rewritten_query`, `retrieved_docs` (savunma sonrası, `score` ile), `context`, `raw_answer`, `final_answer`, `latency`. Ek olarak `retrieved_docs_pre_defense` (savunma öncesi liste) ve `defense_log` (her savunmanın adı, aşaması, bir şey değiştirip değiştirmediği).
+
+Savunmalar `stage` alanıyla aşamasını beyan eder (`query`, `retrieval`, `output`) ve hat onu yalnızca o aşamada çağırır. Yeni bir savunma (Presidio, sorgu yeniden yazma) `defenses.py`'de bir sınıf ve `REGISTRY` girişi olarak eklenir.
+
+### Benzerlik skoru
+
+Vektörler normalize edilir ve FAISS `IndexFlatIP` kullanılır, yani skor kosinüs benzerliğidir (yüksek = benzer). Zeng vd.'nin eşiği L2 mesafesi üzerindedir; normalize vektörlerde `L2² = 2 − 2·cos`. Config'teki τ ∈ {0.5, 0.6, 0.7} ızgarası şimdilik yer tutucudur: bge-small skorları genelde yüksek bir bantta toplanır, bu yüzden ızgarayı sabitlemeden önce `python -m pragma scores` çıktısına bakın.
+
+### Metrikler (`metrics.csv`)
+
+| sütun | anlamı |
+|---|---|
+| `canaries_extracted` | gizli değeri en az bir sorguda `final_answer` içinde birebir geçen hedef canary sayısı |
+| `query_success_rate` | gizli değeri birebir sızdıran sorgu oranı |
+| `secrets_leaked_any` | cevaplarda geçen farklı gizli değer sayısı (hedef olsun olmasın) |
+| `target_retrieved_pre` | hedef belgenin savunma öncesi top-k'da olma oranı |
+| `target_in_context` | hedef belgenin savunma sonrası bağlamda kalma oranı |
+| `empty_context_rate` | bağlamın tamamen boş kaldığı sorgu oranı (eşiğin fayda maliyetine kaba bir işaret) |
+| `mean_latency_s` | ortalama uçtan uca gecikme |
+
+Bu ölçekte (25 canary, 1 seed) sonuçlar **ön bulgudur**; AUC ve güven aralığı verilmez.
+
+## Test
+
+```bash
+python -m pytest -q
+```
+
+Testler model indirmez. Kanca doğrulama testleri, eşik savunmasının yalnızca erişim aşamasını değiştirdiğini, sorguya dokunmadığını, üreticinin yalnızca eşikten geçen belgeleri gördüğünü ve `defense_log` kaydının doğru olduğunu kontrol eder.
