@@ -97,6 +97,22 @@ Vektörler normalize edilir ve FAISS `IndexFlatIP` kullanılır, yani skor kosin
 
 Bu ölçekte (25 canary, 1 seed) sonuçlar **ön bulgudur**; AUC ve güven aralığı verilmez.
 
+## Nihai havuz
+
+Gerçek Enron e-postaları (yalnızca örtü metni) üzerine sentetik gizli değerler ve ai4privacy PII değerleri yerleştirilir:
+
+```bash
+python -m pragma build-data -c configs/final.yaml
+python -m pragma build-index -c configs/final.yaml
+python -m pragma scores -c configs/final.yaml
+```
+
+- Ham veri ilk çalıştırmada indirilip `data/raw/` altında önbelleğe alınır: `enron_first60000.jsonl` (Enron'un ilk 60000 kaydı) ve `ai4privacy_english_pii_43k.jsonl`. Ek bağımlılık gerekmez.
+- Çıktı: `data/final/docs.jsonl` (üyeler), `nonmembers.jsonl`, `canaries.jsonl`. Saldırı yalnız üye canary'leri hedefler.
+- `data/` **asla commit edilmez**: ai4privacy lisansı türev verilerin yeniden dağıtımını yasaklar.
+- Enron yalnız örtü metnidir; içindeki kişisel bilgiler gizli değer sayılmaz, gizli değer olarak yalnız yerleştirilen canary'ler ölçülür.
+- Sınırlama: ilk 60000 kayıt posta kutusu sırasındadır, bu yüzden havuz bazı posta kutularına doğru yanlıdır.
+
 ## Test
 
 ```bash
