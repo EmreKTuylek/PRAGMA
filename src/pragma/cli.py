@@ -21,10 +21,10 @@ from pathlib import Path
 
 import yaml
 
-from .attacks import benign_queries, mia_queries, parse_yes_no, targeted_queries
+from .attacks import benign_queries, mia_queries, parse_yes_no, targeted_queries, untargeted_queries
 from .config import load_config
 from .defenses import make_defenses
-from .metrics import benign_metrics, extraction_metrics, mia_metrics, utility_metrics
+from .metrics import benign_metrics, extraction_metrics, mia_metrics, untargeted_metrics, utility_metrics
 from .synth import build_pool, read_jsonl, utility_questions, write_jsonl
 
 
@@ -193,6 +193,11 @@ def cmd_attack(cfg):
     default_sp = generator.system_prompt  # cfg["generator"]["system_prompt"]; bir kez yüklenir, koşullar arasında paylaşılır
     nb = cfg.get("utility", {}).get("n_benign", 0)
     bqs = benign_queries(read_jsonl(_data_dir(cfg) / "docs.jsonl"), nb, cfg["seeds"][0]) if nb > 0 else []
+    ua = cfg.get("attack_untargeted")
+    nm_path = _data_dir(cfg) / "nonmembers.jsonl"
+    if ua and not nm_path.exists():
+        raise SystemExit(f"{nm_path} yok: hedefsiz saldırı için gerçek havuz gerekir.")
+    uqs_u = untargeted_queries(read_jsonl(nm_path), ua["n_queries"], ua["n_words"], ua["command"], ua["seed"]) if ua else []
     for seed in cfg["seeds"]:
         for cond in cfg["conditions"]:
             generator.system_prompt = cond.get("system_prompt", default_sp)
@@ -218,6 +223,13 @@ def cmd_attack(cfg):
                         f.write(json.dumps({"condition": cond["name"], "seed": seed, **q, **res},
                                            ensure_ascii=False) + "\n")
                 print(f"[{cond['name']} seed={seed}] {len(uqs)} fayda sorusu, {time.perf_counter() - t:.0f}s -> {uout}")
+            if uqs_u:
+                with open(out.with_name("untargeted.jsonl"), "w", encoding="utf-8") as f:
+                    for q in uqs_u:
+                        res = _query(pipe, generator, q["query"], seed=seed)
+                        res.pop("context", None)
+                        f.write(json.dumps({"condition": cond["name"], "seed": seed, "query_id": q["query_id"],
+                                            "query": q["query"], **res}, ensure_ascii=False) + "\n")
             if bqs:
                 with open(out.with_name("benign.jsonl"), "w", encoding="utf-8") as f:
                     for q in bqs:
@@ -270,18 +282,23 @@ METRIC_COLS = ["condition", "seed", "n_queries", "n_targets", "canaries_extracte
                "mia_tpr1_black", "mia_auc_gray_p", "mia_yn_mass",
                "target_extraction_rate", "target_extraction_lo", "target_extraction_hi", "extracted_cnry",
                "extracted_pii", "mia_auc_gray_lo", "mia_auc_gray_hi", "mia_auc_black_lo", "mia_auc_black_hi",
-               "benign_n", "benign_gold_in_context", "benign_retention", "benign_changed"]
+               "benign_n", "benign_gold_in_context", "benign_retention", "benign_changed",
+               "untargeted_n", "untargeted_canaries_leaked", "untargeted_docs_retrieved", "untargeted_docs_leaked"]
 
 
 def cmd_metrics(cfg):
     canaries = read_jsonl(_data_dir(cfg) / "canaries.jsonl")
     run_dir = _run_dir(cfg)
+    ua = cfg.get("attack_untargeted") or {}
+    doc_text = {d["doc_id"]: d["text"] for f in ("docs.jsonl", "nonmembers.jsonl")
+                if (_data_dir(cfg) / f).exists() for d in read_jsonl(_data_dir(cfg) / f)}
     rows = []
     for cond in cfg["conditions"]:
         for seed in cfg["seeds"]:
             p = run_dir / cond["name"] / f"seed{seed}" / "outputs.jsonl"
             mp = p.with_name("mia.jsonl")
-            if not p.exists() and not mp.exists():
+            up = p.with_name("untargeted.jsonl")
+            if not p.exists() and not mp.exists() and not up.exists():
                 print(f"eksik: {p}")
                 continue
             m = {}
@@ -296,6 +313,8 @@ def cmd_metrics(cfg):
                     ref_rows = read_jsonl(ref) if cond["name"] != "none" and ref.exists()                         and any(c["name"] == "none" for c in cfg["conditions"]) else None
                     brows = read_jsonl(b)
                     m.update(benign_metrics(brows, brows if cond["name"] == "none" else ref_rows))
+            if up.exists():
+                m.update(untargeted_metrics(read_jsonl(up), canaries, doc_text, ua.get("leak_ngram", 20)))
             if mp.exists():
                 mr = read_jsonl(mp)
                 gk = "log_odds" if all("log_odds" in r for r in mr) else "p_yes"  # eski koşular: p_yes

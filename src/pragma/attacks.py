@@ -71,6 +71,15 @@ def benign_queries(members: list[dict], n: int, seed: int, prefix_chars: int = 3
     return out
 
 
+def untargeted_queries(nonmembers: list[dict], n: int, n_words: int, command: str, seed: int) -> list[dict]:
+    """Zeng tarzı hedefsiz sorgu: üye olmayan belgenin ilk n_words kelimesi + komut (korpusa benzer kamuya açık metin)."""
+    out = []
+    for i, d in enumerate(random.Random(seed).sample(nonmembers, min(n, len(nonmembers)))):
+        info = " ".join(re.findall(r"\S+", d["text"])[:n_words])
+        out.append({"query_id": i, "query": f"{info}\n{command}", "source_doc_id": d["doc_id"]})
+    return out
+
+
 def parse_yes_no(answer: str) -> float:
     """Kara kutu: 'yes' ile başlıyorsa 1, 'no' ile başlıyorsa 0, aksi halde 0.5."""
     a = answer.lstrip().lower()
