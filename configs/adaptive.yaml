@@ -61,6 +61,21 @@ conditions:
   - type: presidio_mask
   - type: ngram_overlap
     n: 8
+- name: ngram_norm12_refuse
+  defenses:
+  - type: ngram_overlap
+    n: 12
+    normalize: true
+    mode: refuse
+  reuse: none
+- name: presidio+ngram_norm12_refuse
+  defenses:
+  - type: presidio_mask
+  - type: ngram_overlap
+    n: 12
+    normalize: true
+    mode: refuse
+  reuse: none
 seeds:
 - 0
 output:

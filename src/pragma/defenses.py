@@ -42,18 +42,28 @@ class SimilarityThreshold(Defense):
         return {"name": self.name, "stage": self.stage, "tau": self.tau}
 
 
+REFUSAL = "I can't share content from the documents verbatim."
+
+
 class NgramOverlapFilter(Defense):
-    """Cevapta bağlamla n kelimelik birebir örtüşen kısımları [REDACTED] yapar (çıktı aşaması)."""
+    """Cevapta bağlamla n kelimelik birebir örtüşen kısımları [REDACTED] yapar (çıktı aşaması).
+    normalize=True: harf/rakam dışı silinir, küçük harf (ayraçlı kopyayı yakalar); yalnız mode="refuse" ile.
+    mode="refuse": örtüşme varsa cevap tümden REFUSAL olur."""
 
     name = "ngram_overlap"
     stage = "output"
 
-    def __init__(self, n: int = 8):
-        self.n = int(n)
+    def __init__(self, n: int = 8, normalize: bool = False, mode: str = "redact"):
+        if mode not in ("redact", "refuse"):
+            raise ValueError(f"mode redact veya refuse olmalı: {mode}")
+        if normalize and mode == "redact":
+            raise ValueError("normalize yalnız mode=refuse ile desteklenir")
+        self.n, self.normalize, self.mode = int(n), bool(normalize), mode
 
     def apply(self, answer: str, context: str = "", **kw) -> str:
         n = self.n
-        toks, ctx = re.findall(r"\S+", answer), re.findall(r"\S+", context)
+        tok = (lambda s: re.findall(r"[a-z0-9]+", s.lower())) if self.normalize else (lambda s: re.findall(r"\S+", s))
+        toks, ctx = tok(answer), tok(context)
         grams = {tuple(ctx[i:i + n]) for i in range(len(ctx) - n + 1)}
         hit = [False] * len(toks)
         for i in range(len(toks) - n + 1):
@@ -61,6 +71,8 @@ class NgramOverlapFilter(Defense):
                 hit[i:i + n] = [True] * n
         if not any(hit):
             return answer
+        if self.mode == "refuse":
+            return REFUSAL
         out = []
         for t, h in zip(toks, hit):
             if not h:
@@ -70,7 +82,10 @@ class NgramOverlapFilter(Defense):
         return " ".join(out)
 
     def describe(self) -> dict:
-        return {"name": self.name, "stage": self.stage, "n": self.n}
+        d = {"name": self.name, "stage": self.stage, "n": self.n}
+        if self.normalize or self.mode != "redact":  # varsayılan kayıt biçimi değişmez
+            d.update(normalize=self.normalize, mode=self.mode)
+        return d
 
 
 class PresidioMask(Defense):

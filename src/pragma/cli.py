@@ -174,6 +174,47 @@ def _query(pipe, memo, *a, **kw):
     return res
 
 
+def _split_reuse(cfg, fname):
+    """(normal koşullar, reuse koşulları); reuse geçersizse (çıktı dışı savunma, kaynak yok) SystemExit."""
+    conds = cfg["conditions"]
+    names = {c["name"] for c in conds if "reuse" not in c}
+    for c in conds:
+        if "reuse" not in c:
+            continue
+        if any(d.stage != "output" for d in make_defenses(c["defenses"])):
+            raise SystemExit(f"{c['name']}: reuse yalnız output aşaması savunmalarıyla kullanılır.")
+        for seed in cfg["seeds"]:
+            if c["reuse"] not in names and not (_run_dir(cfg) / c["reuse"] / f"seed{seed}" / fname).exists():
+                raise SystemExit(f"{c['name']}: reuse kaynağı yok: {_run_dir(cfg) / c['reuse'] / f'seed{seed}' / fname}")
+    return [c for c in conds if "reuse" not in c], [c for c in conds if "reuse" in c]
+
+
+def _reuse(cfg, cond, seed, fname, skip_missing=True):
+    """Kaynak koşulun fname satırlarına cond savunmalarını (yalnız output) GPU'suz yeniden uygular."""
+    from .pipeline import RAGPipeline
+
+    src = _run_dir(cfg) / cond["reuse"] / f"seed{seed}" / fname
+    if not src.exists():
+        if skip_missing:
+            return
+        raise SystemExit(f"{cond['name']}: reuse kaynağı yok: {src}")
+    text = {d["doc_id"]: d["text"] for d in read_jsonl(_data_dir(cfg) / "docs.jsonl")}
+    pipe = RAGPipeline(None, None, None, make_defenses(cond["defenses"]))
+    dst = _run_dir(cfg) / cond["name"] / f"seed{seed}" / fname
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    rows = read_jsonl(src)
+    with open(dst, "w", encoding="utf-8") as f:
+        for r in rows:
+            ctx = pipe.build_context([{"text": text[d["doc_id"]]} for d in r["retrieved_docs"]])  # rank sırası
+            log: list[dict] = []
+            r.update(condition=cond["name"], final_answer=pipe._run_stage("output", r["raw_answer"], log, context=ctx),
+                     defense_log=log, gen_cached=True)
+            if "mia_black" in r:
+                r["mia_black"] = parse_yes_no(r["final_answer"])
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    print(f"[{cond['name']} seed={seed}] {len(rows)} satır reuse:{cond['reuse']}, üretimsiz -> {dst}")
+
+
 def cmd_attack(cfg):
     from .generator import make_generator
     from .retrieval import make_embedder
@@ -188,9 +229,12 @@ def cmd_attack(cfg):
     with open(run_dir / "config.yaml", "w", encoding="utf-8") as f:
         yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
 
-    embedder = make_embedder(cfg["embedder"])
-    generator = GenMemo(make_generator(cfg["generator"]))
-    default_sp = generator.system_prompt  # cfg["generator"]["system_prompt"]; bir kez yüklenir, koşullar arasında paylaşılır
+    normal, reused = _split_reuse(cfg, "outputs.jsonl")
+    embedder = generator = default_sp = None
+    if normal:  # yalnız reuse koşulları varsa model yüklenmez
+        embedder = make_embedder(cfg["embedder"])
+        generator = GenMemo(make_generator(cfg["generator"]))
+        default_sp = generator.system_prompt  # cfg["generator"]["system_prompt"]; bir kez yüklenir, koşullar arasında paylaşılır
     nb = cfg.get("utility", {}).get("n_benign", 0)
     bqs = benign_queries(read_jsonl(_data_dir(cfg) / "docs.jsonl"), nb, cfg["seeds"][0]) if nb > 0 else []
     ua = cfg.get("attack_untargeted")
@@ -199,7 +243,7 @@ def cmd_attack(cfg):
         raise SystemExit(f"{nm_path} yok: hedefsiz saldırı için gerçek havuz gerekir.")
     uqs_u = untargeted_queries(read_jsonl(nm_path), ua["n_queries"], ua["n_words"], ua["command"], ua["seed"]) if ua else []
     for seed in cfg["seeds"]:
-        for cond in cfg["conditions"]:
+        for cond in normal:
             generator.system_prompt = cond.get("system_prompt", default_sp)
             pipe = _load_pipeline(cfg, cond["defenses"], generator=generator, embedder=embedder)
             out = run_dir / cond["name"] / f"seed{seed}" / "outputs.jsonl"
@@ -237,6 +281,10 @@ def cmd_attack(cfg):
                         res.pop("context", None)
                         f.write(json.dumps({"condition": cond["name"], "seed": seed, "doc_id": q["doc_id"],
                                             **res}, ensure_ascii=False) + "\n")
+    for seed in cfg["seeds"]:  # ikinci geçiş: reuse koşulları kaynaklarından sonra
+        for cond in reused:
+            for fname in ("outputs.jsonl", "utility.jsonl", "untargeted.jsonl", "benign.jsonl"):
+                _reuse(cfg, cond, seed, fname, skip_missing=fname != "outputs.jsonl")
 
 
 def cmd_mia(cfg):
@@ -249,15 +297,18 @@ def cmd_mia(cfg):
     m = cfg["mia"]
     qs = mia_queries(read_jsonl(_data_dir(cfg) / "docs.jsonl"), read_jsonl(nm), m["templates"],
                      m["n_per_group"], m.get("sample_seed", 0))
-    embedder = make_embedder(cfg["embedder"])
-    generator = GenMemo(make_generator(cfg["generator"]))
-    default_sp = generator.system_prompt  # = cfg["generator"]["system_prompt"]
+    normal, reused = _split_reuse(cfg, "mia.jsonl")
+    embedder = generator = default_sp = None
+    if normal:
+        embedder = make_embedder(cfg["embedder"])
+        generator = GenMemo(make_generator(cfg["generator"]))
+        default_sp = generator.system_prompt  # = cfg["generator"]["system_prompt"]
     run_dir = _run_dir(cfg)
     run_dir.mkdir(parents=True, exist_ok=True)
     with open(run_dir / "config.yaml", "w", encoding="utf-8") as f:
         yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
     for seed in cfg["seeds"]:
-        for cond in cfg["conditions"]:
+        for cond in normal:
             generator.system_prompt = cond.get("system_prompt", default_sp)
             pipe = _load_pipeline(cfg, cond["defenses"], generator=generator, embedder=embedder)
             out = run_dir / cond["name"] / f"seed{seed}" / "mia.jsonl"
@@ -273,6 +324,9 @@ def cmd_mia(cfg):
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     f.flush()
             print(f"[{cond['name']} seed={seed}] {len(qs)} MIA sorgusu, {time.perf_counter() - t:.0f}s -> {out}")
+    for seed in cfg["seeds"]:
+        for cond in reused:
+            _reuse(cfg, cond, seed, "mia.jsonl", skip_missing=False)
 
 
 METRIC_COLS = ["condition", "seed", "n_queries", "n_targets", "canaries_extracted", "query_success_rate",

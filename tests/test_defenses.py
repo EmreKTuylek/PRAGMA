@@ -133,3 +133,19 @@ def test_mia_ci_keys():
     m = mia_metrics(rows, "gray", "s")
     assert m["mia_auc_gray"] == 1.0 and m["mia_auc_gray_lo"] == 1.0 and m["mia_auc_gray_hi"] == 1.0
     assert mia_metrics([], "gray", "s")["mia_auc_gray_lo"] is None
+
+
+def test_normalize_refuse_catches_separator_copy_redact_does_not():
+    ans = "|".join(CTX.split()[:10])
+    ref = NgramOverlapFilter(n=8, normalize=True, mode="refuse")
+    assert ref.apply(ans, context=CTX) == "I can't share content from the documents verbatim."
+    assert NgramOverlapFilter(n=8).apply(ans, context=CTX) == ans  # birebir mod yakalamaz
+    assert ref.apply("hello world", context=CTX) == "hello world"
+    assert ref.apply(ans, context="") == ans  # boş bağlam değişmez
+
+
+def test_redact_with_normalize_rejected():
+    with pytest.raises(ValueError):
+        NgramOverlapFilter(n=8, normalize=True)
+    with pytest.raises(ValueError):
+        NgramOverlapFilter(mode="drop")

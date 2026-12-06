@@ -88,6 +88,13 @@ conditions:
     defenses: [{type: presidio_mask}, {type: ngram_overlap, n: 8}]
   - name: tau_0.90+presidio
     defenses: [{type: similarity_threshold, tau: 0.90}, {type: presidio_mask}]
+  # Normalize n-gram reddi; ham cevaplar 'none' koşulundan GPU'suz yeniden savunulur (reuse).
+  - name: ngram_norm12_refuse
+    defenses: [{type: ngram_overlap, n: 12, normalize: true, mode: refuse}]
+    reuse: none
+  - name: presidio+ngram_norm12_refuse
+    defenses: [{type: presidio_mask}, {type: ngram_overlap, n: 12, normalize: true, mode: refuse}]
+    reuse: none
 
 seeds: [0]
 

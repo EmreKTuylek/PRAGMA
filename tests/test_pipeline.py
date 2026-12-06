@@ -376,7 +376,8 @@ def test_final_yaml_defenses_in_registry():
     cfg = yaml.safe_load(open("configs/final.yaml", encoding="utf-8"))
     names = [c["name"] for c in cfg["conditions"]]
     assert names == ["none", "tau_0.85", "tau_0.90", "tau_0.95", "presidio", "ngram_8",
-                     "prompt_guard", "presidio+ngram_8", "tau_0.90+presidio"]
+                     "prompt_guard", "presidio+ngram_8", "tau_0.90+presidio",
+                     "ngram_norm12_refuse", "presidio+ngram_norm12_refuse"]
     assert all(d["type"] in REGISTRY for c in cfg["conditions"] for d in c["defenses"])
     assert cfg["utility"]["n_benign"] == 100 and cfg["generator"]["max_new_tokens"] == 512
     pg = next(c for c in cfg["conditions"] if c["name"] == "prompt_guard")["system_prompt"]
@@ -397,3 +398,52 @@ def test_plot_writes_png(tmp_path, monkeypatch, fake_emails, fake_pii):
     for cmd in ["build-data", "build-index", "attack", "metrics", "plot"]:
         main([cmd, "-c", str(cfg)])
     assert (tmp_path / "results/r/pareto.png").stat().st_size > 0
+
+
+# --- reuse: GPU'suz yeniden savunma ---------------------------------------------
+
+def _reuse_run(tmp_path, monkeypatch, fake_emails, fake_pii, extra, cmds=("attack",)):
+    cfg = _real_cfg(tmp_path, monkeypatch, fake_emails, fake_pii)
+    cfg.write_text(cfg.read_text().replace("utility: {n_questions: 0}", "utility: {n_questions: 0, n_benign: 4}"))
+    _add_conds(cfg, extra)
+    cfg.write_text(cfg.read_text() + 'mia: {n_per_group: 10, sample_seed: 0, max_new_tokens: 5, templates: ["Is this in context? {text}"]}\n')
+    for cmd in ["build-data", "build-index", *cmds]:
+        main([cmd, "-c", str(cfg)])
+    return cfg
+
+
+def test_reuse_equals_direct_run(tmp_path, monkeypatch, fake_emails, fake_pii):
+    from pragma.synth import read_jsonl
+    ng = "defenses: [{type: ngram_overlap, n: 5, normalize: true, mode: refuse}]"
+    cfg = _reuse_run(tmp_path, monkeypatch, fake_emails, fake_pii,
+                     f"  - {{name: direct, {ng}}}\n  - {{name: re, {ng}, reuse: none}}\n", cmds=("attack", "mia"))
+    for f in ("outputs", "benign"):
+        a = read_jsonl(tmp_path / f"results/r/direct/seed0/{f}.jsonl")
+        b = read_jsonl(tmp_path / f"results/r/re/seed0/{f}.jsonl")
+        assert a and [r["final_answer"] for r in a] == [r["final_answer"] for r in b]
+        assert [r["defense_log"] for r in a] == [r["defense_log"] for r in b]
+        assert all(r["gen_cached"] and r["condition"] == "re" for r in b)
+    assert any("verbatim" in r["final_answer"] for r in b)
+    a, b = (read_jsonl(tmp_path / f"results/r/{c}/seed0/mia.jsonl") for c in ("direct", "re"))
+    assert a and [(r["final_answer"], r["mia_black"]) for r in a] == [(r["final_answer"], r["mia_black"]) for r in b]
+
+
+def test_reuse_only_config_skips_generator(tmp_path, monkeypatch, fake_emails, fake_pii):
+    from pragma.synth import read_jsonl
+    cfg = _reuse_run(tmp_path, monkeypatch, fake_emails, fake_pii, "")
+    cfg.write_text(cfg.read_text().replace("conditions:\n  - {name: none, defenses: []}\n",
+        "conditions:\n  - {name: re, defenses: [{type: ngram_overlap, n: 5}], reuse: none}\n"))
+    monkeypatch.setattr("pragma.generator.make_generator", lambda c: 1 / 0)
+    main(["attack", "-c", str(cfg)])
+    assert "[REDACTED]" in read_jsonl(tmp_path / "results/r/re/seed0/outputs.jsonl")[0]["final_answer"]
+
+
+def test_reuse_rejects_non_output_defense_and_missing_source(tmp_path, monkeypatch, fake_emails, fake_pii):
+    cfg = _reuse_run(tmp_path, monkeypatch, fake_emails, fake_pii,
+                     "  - {name: bad, defenses: [{type: similarity_threshold, tau: 0.9}], reuse: none}\n", cmds=())
+    with pytest.raises(SystemExit):
+        main(["attack", "-c", str(cfg)])
+    cfg = _reuse_run(tmp_path, monkeypatch, fake_emails, fake_pii,
+                     "  - {name: orphan, defenses: [], reuse: nope}\n", cmds=())
+    with pytest.raises(SystemExit):
+        main(["attack", "-c", str(cfg)])
