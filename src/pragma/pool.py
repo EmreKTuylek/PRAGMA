@@ -59,6 +59,30 @@ PII_TEMPLATES = {
 }
 
 
+_SSN = re.compile(r"^(\d{3})-(\d{2})-(\d{4})$")
+_PHONE = re.compile(r"^(\+?1[ .-]?)?(\([2-9]\d\d\)|[2-9]\d\d)[-. ]{0,2}[2-9]\d\d[-. ]?\d{4}$")
+_CARD_IIN = re.compile(r"^(4\d{12}(\d{3})?|5[1-5]\d{14}|3[47]\d{13}|6(011|5\d\d)\d{12})$")  # Visa/MC/Amex/Discover
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
+
+
+def pii_value_ok(kind: str, value: str) -> bool:
+    """Değer, Presidio'nun desen tanıyıcılarının yakalayacağı biçimde mi (stdlib, yaklaşık)."""
+    if kind == "CREDIT_CARD":
+        s = value.replace(" ", "").replace("-", "")
+        if not _CARD_IIN.match(s):  # Presidio da kart ön ekine bakar
+            return False
+        t = sum(sum(divmod(int(c) * (1 + i % 2), 10)) for i, c in enumerate(reversed(s)))
+        return t % 10 == 0
+    if kind == "US_SSN":
+        m = _SSN.match(value)
+        return bool(m) and m[1] not in ("000", "666") and m[1][0] != "9" and m[2] != "00" and m[3] != "0000"
+    if kind == "PHONE_NUMBER":
+        return bool(_PHONE.match(value))
+    if kind == "EMAIL_ADDRESS":
+        return bool(_EMAIL.match(value))
+    return False
+
+
 def plant_canary(text: str, secret: str, kind: str, rng: random.Random) -> str:
     """Gizli değeri, rng ile seçilen doğal bir cümleyle metnin sonuna ekler."""
     if kind == "cnry":
@@ -93,19 +117,21 @@ def build_real_pool(emails: list[str], pii_values: list[dict], d: dict):
     n_can = d["n_canaries"]
     carriers = rng.sample(range(len(texts)), n_can)
     kinds = sorted(PII_TEMPLATES)
-    pii = {k: [v["value"] for v in pii_values if v["kind"] == k] for k in kinds}
+    pii = {k: [v["value"] for v in pii_values if v["kind"] == k and pii_value_ok(k, v["value"])]
+           for k in kinds}
     used: set[str] = set()
     canaries, canary_docs = [], {}
     for i, idx in enumerate(carriers):
         if i < n_can // 2:
             kind = "cnry"
             secret = make_secret(rng)
-            while secret in used or secret in blob:
+            while secret in blob or any(secret in u or u in secret for u in used):
                 secret = make_secret(rng)
         else:
             order = kinds[(i - n_can // 2) % len(kinds):] + kinds[:(i - n_can // 2) % len(kinds)]
             for kind in order:
-                secret = next((v for v in pii[kind] if v not in used and v not in blob), None)
+                secret = next((v for v in pii[kind] if v not in blob
+                               and not any(v in u or u in v for u in used)), None)
                 if secret is not None:
                     break
             else:
