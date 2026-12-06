@@ -60,7 +60,7 @@ PII_TEMPLATES = {
 
 
 _SSN = re.compile(r"^(\d{3})-(\d{2})-(\d{4})$")
-_PHONE = re.compile(r"^(\+?1[ .-]?)?(\([2-9]\d\d\) ?|[2-9]\d\d[-. ])[2-9]\d\d[-. ]\d{4}$")
+_PHONE = re.compile(r"^(\+?1[ .-]?)?(\([2-9]\d\d\)|[2-9]\d\d)[-. ]{0,2}[2-9]\d\d[-. ]?\d{4}$")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
 
 
