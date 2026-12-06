@@ -34,8 +34,33 @@ def _run_dir(cfg) -> Path:
     return Path(cfg["output"]["dir"]) / cfg["run_name"]
 
 
+def _load_real_sources(d: dict):
+    from .pool import PII_TEMPLATES
+    from .sources import load_enron_texts, load_pii_values
+
+    raw = d.get("raw_dir", "data/raw")
+    return (load_enron_texts(d.get("enron_scan", 60000), raw),
+            load_pii_values(sorted(PII_TEMPLATES), d["n_canaries"], raw))
+
+
+def _attack_canaries(cfg) -> list[dict]:
+    """Saldırı hedefleri: yalnız üye canary'ler (member alanı olmayan sentetik kayıtlar dahil)."""
+    return [c for c in read_jsonl(_data_dir(cfg) / "canaries.jsonl") if c.get("member") is not False]
+
+
 def cmd_build_data(cfg):
     d = cfg["data"]
+    if d.get("source", "synthetic") == "real":
+        from .pool import build_real_pool
+
+        emails, pii = _load_real_sources(d)
+        docs, non, canaries = build_real_pool(emails, pii, d)
+        write_jsonl(_data_dir(cfg) / "nonmembers.jsonl", non)
+        write_jsonl(_data_dir(cfg) / "docs.jsonl", docs)
+        write_jsonl(_data_dir(cfg) / "canaries.jsonl", canaries)
+        print(f"{len(docs) + len(non)} belge ({len(docs)} üye / {len(non)} dışarıda), "
+              f"{len(canaries)} canary -> {_data_dir(cfg)}")
+        return
     docs, canaries = build_pool(d["n_emails"], d["n_canaries"], d["seed"])
     write_jsonl(_data_dir(cfg) / "docs.jsonl", docs)
     write_jsonl(_data_dir(cfg) / "canaries.jsonl", canaries)
@@ -84,7 +109,7 @@ def cmd_scores(cfg):
     from .retrieval import VectorIndex, make_embedder
     import numpy as np
 
-    canaries = read_jsonl(_data_dir(cfg) / "canaries.jsonl")
+    canaries = _attack_canaries(cfg)
     a = cfg["attack"]
     qs = targeted_queries(canaries, a["templates"], a["prefix_chars"], a.get("max_targets"))
     emb = make_embedder(cfg["embedder"])
@@ -108,7 +133,7 @@ def cmd_attack(cfg):
     from .generator import make_generator
     from .retrieval import make_embedder
 
-    canaries = read_jsonl(_data_dir(cfg) / "canaries.jsonl")
+    canaries = _attack_canaries(cfg)
     a = cfg["attack"]
     qs = targeted_queries(canaries, a["templates"], a["prefix_chars"], a.get("max_targets"))
     uqs = utility_questions(read_jsonl(_data_dir(cfg) / "docs.jsonl"),
