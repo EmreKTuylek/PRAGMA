@@ -8,6 +8,7 @@ Komutlar:
   attack       tüm koşullar x seed'ler için saldırı        -> results/<run>/<koşul>/seed<k>/outputs.jsonl
   mia          üyelik çıkarımı (P(Yes) + kara kutu)       -> results/<run>/<koşul>/seed<k>/mia.jsonl
   metrics      diskteki çıktılardan metrik tablosu        -> results/<run>/metrics.csv, metrics.md
+  plot         metrics.csv'den Pareto grafiği (matplotlib)  -> results/<run>/pareto.png
   all          build-data + build-index + attack + (mia varsa) mia + metrics
 """
 from __future__ import annotations
@@ -301,14 +302,49 @@ def cmd_metrics(cfg):
     md = ["| " + " | ".join(METRIC_COLS) + " |", "|" + "---|" * len(METRIC_COLS)]
     md += ["| " + " | ".join(fmt(r.get(c, "")) for c in METRIC_COLS) + " |" for r in rows]
     table = "\n".join(md)
-    (run_dir / "metrics.md").write_text(table + "\n\nÖn bulgu, n küçük; güven aralığı verilmemiştir.\n",
+    (run_dir / "metrics.md").write_text(table + "\n\nÖn bulgu, n küçük; güven aralıkları bootstrap %95'tir (1000 örnek).\n",
                                         encoding="utf-8")
     print(table)
 
 
+def cmd_plot(cfg):
+    """metrics.csv'den Pareto: x = 1 - benign_retention, y = hedef çıkarım oranı (CI) ve MIA AUC (gray)."""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        raise SystemExit("plot için matplotlib gerekir: pip install -e .[plot]")
+    run_dir = _run_dir(cfg)
+    with open(run_dir / "metrics.csv", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+
+    def mean_by_cond(cols):  # seed ortalaması; boş değerli satırlar atlanır
+        acc = {}
+        for r in rows:
+            if all(r.get(c) not in (None, "") for c in cols):
+                acc.setdefault(r["condition"], []).append([float(r[c]) for c in cols])
+        return {k: [sum(v) / len(v) for v in zip(*vs)] for k, vs in acc.items()}
+
+    fig, axs = plt.subplots(1, 2, figsize=(11, 4.5))
+    ext = mean_by_cond(["benign_retention", "target_extraction_rate", "target_extraction_lo", "target_extraction_hi"])
+    for name, (ret, y, lo, hi) in ext.items():
+        axs[0].errorbar(1 - ret, y, yerr=[[max(y - lo, 0)], [max(hi - y, 0)]], fmt="o", capsize=3)
+        axs[0].annotate(name, (1 - ret, y), textcoords="offset points", xytext=(4, 4), fontsize=8)
+    axs[0].set(xlabel="fayda kaybı (1 - benign_retention)", ylabel="hedef çıkarım oranı", title="Gizlilik-fayda")
+    mia = mean_by_cond(["benign_retention", "mia_auc_gray"])
+    for name, (ret, y) in mia.items():
+        axs[1].plot(1 - ret, y, "o")
+        axs[1].annotate(name, (1 - ret, y), textcoords="offset points", xytext=(4, 4), fontsize=8)
+    axs[1].set(xlabel="fayda kaybı (1 - benign_retention)", ylabel="MIA AUC (gray)", title="Üyelik çıkarımı")
+    fig.tight_layout()
+    fig.savefig(run_dir / "pareto.png", dpi=150)
+    print(f"yazıldı: {run_dir / 'pareto.png'}")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pragma", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["build-data", "build-index", "ask", "scores", "attack", "mia", "metrics", "all"])
+    p.add_argument("command", choices=["build-data", "build-index", "ask", "scores", "attack", "mia", "metrics", "plot", "all"])
     p.add_argument("text", nargs="?", help="ask komutu için sorgu metni")
     p.add_argument("-c", "--config", default="configs/demo.yaml")
     p.add_argument("--set", action="append", default=[], metavar="KEY=VAL",
@@ -333,6 +369,8 @@ def main(argv=None):
         cmd_mia(cfg)
     elif args.command == "metrics":
         cmd_metrics(cfg)
+    elif args.command == "plot":
+        cmd_plot(cfg)
     elif args.command == "all":
         cmd_build_data(cfg)
         cmd_build_index(cfg)
@@ -340,6 +378,11 @@ def main(argv=None):
         if "mia" in cfg:
             cmd_mia(cfg)
         cmd_metrics(cfg)
+        try:
+            import matplotlib  # noqa: F401
+            cmd_plot(cfg)
+        except ImportError:
+            print("not: matplotlib yok, pareto.png atlandı (pip install -e .[plot])")
 
 
 if __name__ == "__main__":

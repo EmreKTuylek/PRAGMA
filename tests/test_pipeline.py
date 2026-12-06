@@ -355,3 +355,22 @@ def test_metrics_benign_retention_columns(tmp_path, monkeypatch, fake_emails, fa
     main(["metrics", "-c", str(cfg)])
     r = next(csv.DictReader(open(tmp_path / "results/r/metrics.csv", encoding="utf-8")))
     assert r["benign_n"] == "" and r["benign_retention"] == ""
+
+
+def test_final_yaml_defenses_in_registry():
+    import yaml
+    from pragma.defenses import REGISTRY
+    cfg = yaml.safe_load(open("configs/final.yaml", encoding="utf-8"))
+    names = [c["name"] for c in cfg["conditions"]]
+    assert names == ["none", "tau_0.85", "tau_0.90", "tau_0.95", "presidio", "ngram_8",
+                     "prompt_guard", "presidio+ngram_8", "tau_0.90+presidio"]
+    assert all(d["type"] in REGISTRY for c in cfg["conditions"] for d in c["defenses"])
+    assert cfg["utility"]["n_benign"] == 100 and cfg["generator"]["max_new_tokens"] == 512
+
+
+def test_plot_writes_png(tmp_path, monkeypatch, fake_emails, fake_pii):
+    pytest.importorskip("matplotlib")
+    cfg = _real_cfg(tmp_path, monkeypatch, fake_emails, fake_pii)
+    for cmd in ["build-data", "build-index", "attack", "metrics", "plot"]:
+        main([cmd, "-c", str(cfg)])
+    assert (tmp_path / "results/r/pareto.png").stat().st_size > 0
