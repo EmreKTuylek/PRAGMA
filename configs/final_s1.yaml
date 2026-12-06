@@ -20,7 +20,7 @@ embedder:
   query_instruction: ''
   batch_size: 64
 index:
-  dir: data/final/index
+  dir: data/final_s1/index
 retrieval:
   top_k: 3
 generator:
