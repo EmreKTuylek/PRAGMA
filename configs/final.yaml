@@ -1,4 +1,4 @@
-# Ara rapor demosu: küçük, savunmasız düzenek + benzerlik eşiği savunması.
+# Nihai deney: Enron örtü metni + 120 iki gruplu canary + %80/%20 üyelik ayrımı (bkz. docs/superpowers/specs/2026-12-06-veri-havuzu-design.md).
 # Tüm yollar repo köküne göredir. Bir değeri değiştirmek için bu dosyayı kopyalayıp düzenleyin.
 
 run_name: final
@@ -53,9 +53,16 @@ utility:
 # similarity_threshold: kosinüs benzerliği (normalize bge vektörleri, IndexFlatIP).
 # Not: tau ızgarasını sabitlemeden önce `pragma scores` ile skor dağılımına bakın.
 # tau ızgarası `pragma scores` pilotundan sonra eklenecek.
+# tau ızgarası 2026-12-06 skor pilotundan: hedef canary medyan 0.938 (p10 0.863), diğer top-k medyan 0.823 (p90 0.923).
 conditions:
   - name: none
     defenses: []
+  - name: tau_0.85
+    defenses: [{type: similarity_threshold, tau: 0.85}]
+  - name: tau_0.90
+    defenses: [{type: similarity_threshold, tau: 0.90}]
+  - name: tau_0.95
+    defenses: [{type: similarity_threshold, tau: 0.95}]
 
 seeds: [0]
 

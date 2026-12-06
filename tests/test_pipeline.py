@@ -178,7 +178,6 @@ output: {{dir: results}}
 # --- gerçek havuz ------------------------------------------------------------
 
 def _real_cfg(tmp_path, monkeypatch, fake_emails, fake_pii, n_questions=0):
-    from pragma.synth import read_jsonl  # noqa: F401
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("pragma.cli._load_real_sources", lambda d: (fake_emails, fake_pii))
     cfg = tmp_path / "cfg.yaml"
