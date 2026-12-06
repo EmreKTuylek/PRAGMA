@@ -53,9 +53,9 @@ class RAGPipeline:
         context = self.build_context(docs)
 
         t = time.perf_counter()
-        p_yes = None
+        yp = None
         if yes_prob:  # MIA: cevap + P(Yes); savunmalar p_yes'e dokunmaz
-            raw_answer, p_yes = self.generator.answer_with_yes_prob(
+            raw_answer, yp = self.generator.answer_with_yes_prob(
                 rewritten, context, seed=seed, max_new_tokens=max_new_tokens)
         else:
             raw_answer = self.generator.generate(rewritten, context, seed=seed)
@@ -76,5 +76,5 @@ class RAGPipeline:
             "defense_log": log,
         }
         if yes_prob:
-            res["p_yes"] = p_yes
+            res.update(yp)  # p_yes, log_odds, yn_mass
         return res

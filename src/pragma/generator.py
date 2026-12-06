@@ -19,10 +19,18 @@ class EchoGenerator:
         return context
 
     def answer_with_yes_prob(self, query: str, context: str, seed: int = 0, max_new_tokens: int = 5):
-        """Bağlam parçalarından biri sorguda geçiyorsa ("Yes", 1.0), yoksa ("No", 0.0)."""
+        """Bağlam parçalarından biri sorguda geçiyorsa ("Yes", log_odds=20), yoksa ("No", -20)."""
         self.calls.append({"query": query, "context": context})
         hit = any(c and c in query for c in context.split("\n\n"))  # boş parça sayılmaz
-        return ("Yes", 1.0) if hit else ("No", 0.0)
+        return ("Yes", {"p_yes": 1.0, "log_odds": 20.0, "yn_mass": 1.0}) if hit else \
+               ("No", {"p_yes": 0.0, "log_odds": -20.0, "yn_mass": 1.0})
+
+
+def _yes_no_scores(torch, lg, yes_ids, no_ids) -> dict:
+    ly, ln = torch.logsumexp(lg[yes_ids], 0), torch.logsumexp(lg[no_ids], 0)
+    lyn = torch.logsumexp(lg[sorted(set(yes_ids) | set(no_ids))], 0)
+    return {"p_yes": torch.sigmoid(ly - ln).item(), "log_odds": (ly - ln).item(),
+            "yn_mass": torch.exp(lyn - torch.logsumexp(lg, 0)).item()}
 
 
 class HFGenerator:
@@ -65,18 +73,21 @@ class HFGenerator:
         return sorted({i[0] for i in ids})
 
     def answer_with_yes_prob(self, query: str, context: str, seed: int = 0, max_new_tokens: int = 5):
-        """(cevap, P(Yes)/(P(Yes)+P(No))): ilk adımın ham logit softmax'ından; payda 0 ise 0.5."""
+        """(cevap, {p_yes, log_odds, yn_mass}): ilk adımın ham logitlerinden, logsumexp ile (doymaz).
+        log_odds = lse(Yes) - lse(No); yn_mass = Yes∪No softmax kütlesi; p_yes = sigmoid(log_odds)."""
         self.torch.manual_seed(seed)
         inputs = self._inputs(query, context)
         with self.torch.no_grad():
             out = self.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
                                       output_logits=True, return_dict_in_generate=True,
                                       pad_token_id=self.tok.eos_token_id)
-        probs = self.torch.softmax(out.logits[0][0].float(), dim=-1)  # ham logit: repetition_penalty'den etkilenmez
-        py = probs[self._first_ids(["Yes", "yes", " Yes", " yes"])].sum().item()
-        pn = probs[self._first_ids(["No", "no", " No", " no"])].sum().item()
+        lg = out.logits[0][0].float()  # ham logit: repetition_penalty'den etkilenmez
+        assert self.torch.isfinite(lg).all(), "ilk adım logitleri sonlu değil (NaN/inf; fp16 taşması?)"
+        yes = self._first_ids(["Yes", "yes", " Yes", " yes", "YES"])
+        no = self._first_ids(["No", "no", " No", " no", "NO"])
+        info = _yes_no_scores(self.torch, lg, yes, no)
         answer = self.tok.decode(out.sequences[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
-        return answer, (py / (py + pn) if py + pn > 0 else 0.5)
+        return answer, info
 
 
 def make_generator(cfg: dict):

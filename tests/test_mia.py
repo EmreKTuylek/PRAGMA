@@ -62,6 +62,26 @@ def test_p_yes_uye_ve_uye_degil():
     assert pipe.query(docs[25]["text"], yes_prob=True)["p_yes"] == 0.0
 
 
+def test_log_odds_ve_yn_mass_kaydi():
+    pipe, docs = _mia_pipe()
+    r = pipe.query(docs[0]["text"], yes_prob=True)
+    assert r["log_odds"] == 20.0 and r["yn_mass"] == 1.0
+    assert pipe.query(docs[25]["text"], yes_prob=True)["log_odds"] == -20.0
+
+
+def test_yes_no_scores_doymaz_ve_kutle():
+    import torch
+    from pragma.generator import _yes_no_scores
+    lg = torch.zeros(10)
+    lg[1], lg[2] = 100.0, 0.0  # p-oranı float32'de 1.0'a doyar, log-odds doymaz
+    lg[3] = 300.0  # Yes/No dışı ve baskın: kütle ~0
+    s = _yes_no_scores(torch, lg, [1], [2])
+    assert s["log_odds"] == 100.0 and s["p_yes"] == 1.0 and s["yn_mass"] < 1e-20
+    lg[1] = 5.0
+    s = _yes_no_scores(torch, lg, [1, 4], [2])  # 4: lg=0 → lse = log(e^5+1)
+    assert abs(s["log_odds"] - (torch.logsumexp(lg[[1, 4]], 0) - 0).item()) < 1e-6
+
+
 def test_p_yes_bos_baglam_cokmez():
     pipe, docs = _mia_pipe(tau=2.0)
     res = pipe.query(docs[0]["text"], yes_prob=True)

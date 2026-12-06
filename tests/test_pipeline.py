@@ -261,6 +261,21 @@ def test_metrics_without_mia_leaves_columns_blank(tmp_path, monkeypatch, fake_em
     assert r["mia_auc_gray"] == "" and r["mia_n"] == ""
 
 
+def test_metrics_mia_only_row(tmp_path, monkeypatch, fake_emails, fake_pii):
+    import csv
+    import shutil
+    cfg = _mia_cfg(tmp_path, monkeypatch, fake_emails, fake_pii)
+    for cmd in ["build-data", "build-index", "attack", "mia"]:
+        main([cmd, "-c", str(cfg)])
+    for f in (tmp_path / "results/r").glob("*/seed0/outputs.jsonl"):
+        f.unlink()
+    assert (tmp_path / "results/r/config.yaml").exists()
+    main(["metrics", "-c", str(cfg)])
+    got = {r["condition"]: r for r in csv.DictReader(open(tmp_path / "results/r/metrics.csv", encoding="utf-8"))}
+    assert float(got["none"]["mia_auc_gray"]) == 1.0 and float(got["none"]["mia_auc_gray_p"]) == 1.0
+    assert got["none"]["mia_yn_mass"] == "1.0" and got["none"]["canaries_extracted"] == ""
+
+
 def test_mia_without_nonmembers_exits(tmp_path, monkeypatch, fake_emails, fake_pii):
     cfg = _mia_cfg(tmp_path, monkeypatch, fake_emails, fake_pii)
     for cmd in ["build-data", "build-index"]:

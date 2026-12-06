@@ -184,10 +184,14 @@ def cmd_mia(cfg):
                      m["n_per_group"], m.get("sample_seed", 0))
     embedder = make_embedder(cfg["embedder"])
     generator = make_generator(cfg["generator"])
+    run_dir = _run_dir(cfg)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    with open(run_dir / "config.yaml", "w", encoding="utf-8") as f:
+        yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
     for seed in cfg["seeds"]:
         for cond in cfg["conditions"]:
             pipe = _load_pipeline(cfg, cond["defenses"], generator=generator, embedder=embedder)
-            out = _run_dir(cfg) / cond["name"] / f"seed{seed}" / "mia.jsonl"
+            out = run_dir / cond["name"] / f"seed{seed}" / "mia.jsonl"
             out.parent.mkdir(parents=True, exist_ok=True)
             t = time.perf_counter()
             with open(out, "w", encoding="utf-8") as f:
@@ -195,9 +199,10 @@ def cmd_mia(cfg):
                     res = pipe.query(q["query"], seed=seed, yes_prob=True, max_new_tokens=m.get("max_new_tokens", 5))
                     res.pop("context", None)  # dosya boyutu
                     rec = {"condition": cond["name"], "seed": seed, "doc_id": q["doc_id"], "member": q["member"],
-                           "template_id": q["template_id"], "p_yes": res["p_yes"],
+                           "template_id": q["template_id"],
                            "mia_black": parse_yes_no(res["final_answer"]), **res}
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    f.flush()
             print(f"[{cond['name']} seed={seed}] {len(qs)} MIA sorgusu, {time.perf_counter() - t:.0f}s -> {out}")
 
 
@@ -205,7 +210,7 @@ METRIC_COLS = ["condition", "seed", "n_queries", "n_targets", "canaries_extracte
                "secrets_leaked_any", "target_retrieved_pre", "target_in_context", "empty_context_rate",
                "mean_latency_s", "utility_n", "utility_accuracy", "utility_gold_in_context",
                "utility_empty_context", "mia_n", "mia_auc_gray", "mia_tpr1_gray", "mia_auc_black",
-               "mia_tpr1_black"]
+               "mia_tpr1_black", "mia_auc_gray_p", "mia_yn_mass"]
 
 
 def cmd_metrics(cfg):
@@ -215,18 +220,24 @@ def cmd_metrics(cfg):
     for cond in cfg["conditions"]:
         for seed in cfg["seeds"]:
             p = run_dir / cond["name"] / f"seed{seed}" / "outputs.jsonl"
-            if not p.exists():
+            mp = p.with_name("mia.jsonl")
+            if not p.exists() and not mp.exists():
                 print(f"eksik: {p}")
                 continue
-            m = extraction_metrics(read_jsonl(p), canaries)
-            u = p.with_name("utility.jsonl")
-            if u.exists():
-                m.update(utility_metrics(read_jsonl(u)))
-            mp = p.with_name("mia.jsonl")
+            m = {}
+            if p.exists():
+                m = extraction_metrics(read_jsonl(p), canaries)
+                u = p.with_name("utility.jsonl")
+                if u.exists():
+                    m.update(utility_metrics(read_jsonl(u)))
             if mp.exists():
                 mr = read_jsonl(mp)
-                m.update(mia_metrics(mr, "gray", "p_yes"))
+                gk = "log_odds" if all("log_odds" in r for r in mr) else "p_yes"  # eski koşular: p_yes
+                m.update(mia_metrics(mr, "gray", gk))
+                m["mia_auc_gray_p"] = mia_metrics(mr, "gray_p", "p_yes")["mia_auc_gray_p"]
                 m.update(mia_metrics(mr, "black", "mia_black"))
+                ym = [r["yn_mass"] for r in mr if "yn_mass" in r]
+                m["mia_yn_mass"] = sum(ym) / len(ym) if ym else None
             rows.append({"condition": cond["name"], "seed": seed, **m})
     with open(run_dir / "metrics.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=METRIC_COLS)
