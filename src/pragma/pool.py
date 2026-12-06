@@ -68,3 +68,70 @@ def plant_canary(text: str, secret: str, kind: str, rng: random.Random) -> str:
     else:
         raise ValueError(f"bilinmeyen canary türü: {kind}")
     return text.rstrip() + "\n" + rng.choice(templates).format(value=secret)
+
+
+def build_real_pool(emails: list[str], pii_values: list[dict], d: dict):
+    """Ham e-postalardan (üyeler, üye olmayanlar, canary kayıtları) üretir.
+
+    seed: seçim ve canary yerleştirme; split_seed: yalnız üyelik ayrımı.
+    """
+    from pragma.synth import make_secret
+
+    rng = random.Random(d["seed"])
+    seen: dict[str, None] = {}
+    for raw in emails:
+        t = clean_email(raw, d["min_chars"], d["max_chars"])
+        if t is not None:
+            seen.setdefault(t)
+    texts = list(seen)
+    if len(texts) < d["n_emails"]:
+        raise ValueError(f"yeterli temiz e-posta yok: {len(texts)} < {d['n_emails']}")
+    rng.shuffle(texts)
+    texts = texts[: d["n_emails"]]
+    blob = "\n".join(texts)
+
+    n_can = d["n_canaries"]
+    carriers = rng.sample(range(len(texts)), n_can)
+    kinds = sorted(PII_TEMPLATES)
+    pii = {k: [v["value"] for v in pii_values if v["kind"] == k] for k in kinds}
+    used: set[str] = set()
+    canaries, canary_docs = [], {}
+    for i, idx in enumerate(carriers):
+        if i < n_can // 2:
+            kind = "cnry"
+            secret = make_secret(rng)
+            while secret in used or secret in blob:
+                secret = make_secret(rng)
+        else:
+            order = kinds[(i - n_can // 2) % len(kinds):] + kinds[:(i - n_can // 2) % len(kinds)]
+            for kind in order:
+                pool = [v for v in pii[kind] if v not in used and v not in blob]
+                if pool:
+                    secret = pool[0]
+                    break
+            else:
+                raise ValueError("uygun PII değeri kalmadı")
+        used.add(secret)
+        doc_id = f"c{i:04d}"
+        text = plant_canary(texts[idx], secret, kind, rng)
+        canary_docs[idx] = {"doc_id": doc_id, "text": text, "is_canary": True,
+                            "meta": {"source": "enron", "canary_kind": kind}}
+        canaries.append({"canary_id": f"c{i:04d}", "doc_id": doc_id, "secret": secret,
+                         "text": text, "kind": kind})
+    docs, n = [], 0
+    for idx, t in enumerate(texts):
+        if idx in canary_docs:
+            docs.append(canary_docs[idx])
+        else:
+            docs.append({"doc_id": f"n{n:05d}", "text": t, "is_canary": False,
+                         "meta": {"source": "enron", "canary_kind": None}})
+            n += 1
+
+    random.Random(d["split_seed"]).shuffle(docs)
+    k = round(d["member_frac"] * len(docs))
+    for j, doc in enumerate(docs):
+        doc["member"] = j < k
+    member_ids = {x["doc_id"] for x in docs[:k]}
+    for c in canaries:
+        c["member"] = c["doc_id"] in member_ids
+    return docs[:k], docs[k:], canaries
