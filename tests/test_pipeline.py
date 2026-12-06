@@ -339,3 +339,19 @@ def test_benign_jsonl_written(tmp_path, monkeypatch, fake_emails, fake_pii):
     rows = read_jsonl(tmp_path / "results/r/none/seed0/benign.jsonl")
     assert 0 < len(rows) <= 4
     assert {"condition", "seed", "doc_id", "query", "final_answer"} <= rows[0].keys() and "context" not in rows[0]
+
+
+def test_metrics_benign_retention_columns(tmp_path, monkeypatch, fake_emails, fake_pii):
+    import csv
+    cfg = _real_cfg(tmp_path, monkeypatch, fake_emails, fake_pii)
+    cfg.write_text(cfg.read_text().replace("utility: {n_questions: 0}", "utility: {n_questions: 0, n_benign: 4}"))
+    for cmd in ["build-data", "build-index", "attack", "metrics"]:
+        main([cmd, "-c", str(cfg)])
+    r = next(csv.DictReader(open(tmp_path / "results/r/metrics.csv", encoding="utf-8")))
+    assert r["condition"] == "none" and float(r["benign_retention"]) == 1.0 and int(r["benign_n"]) > 0
+    assert r["target_extraction_rate"] != "" and r["extracted_cnry"] != ""
+    # eski koşu: benign.jsonl yok -> sütunlar boş
+    (tmp_path / "results/r/none/seed0/benign.jsonl").unlink()
+    main(["metrics", "-c", str(cfg)])
+    r = next(csv.DictReader(open(tmp_path / "results/r/metrics.csv", encoding="utf-8")))
+    assert r["benign_n"] == "" and r["benign_retention"] == ""

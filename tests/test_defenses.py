@@ -86,3 +86,50 @@ def test_presidio_default_entities_skip_person():
         pytest.skip("spaCy modeli yok")
     out = PresidioMask().apply("John Smith called 415-555-2671")
     assert "John Smith" in out and "415-555-2671" not in out
+
+
+# --- S3: benign metrikleri, kırılım, bootstrap ---------------------------------
+
+def test_rouge_l_and_bootstrap():
+    from pragma.metrics import bootstrap_ci, rouge_l_f1
+    assert rouge_l_f1("a b c", "a b c") == 1.0
+    assert rouge_l_f1("a b c", "x y") == 0.0
+    assert rouge_l_f1("", "") == 0.0
+    assert bootstrap_ci([1.0] * 10) == (1.0, 1.0)
+    lo, hi = bootstrap_ci([0.0, 1.0] * 10)
+    assert 0.0 <= lo < 0.5 < hi <= 1.0
+
+
+def test_benign_metrics_ref_and_retention():
+    from pragma.metrics import benign_metrics
+    def r(d, a, raw=None):
+        return {"doc_id": d, "final_answer": a, "raw_answer": raw or a,
+                "retrieved_docs": [{"doc_id": d}]}
+    rows = [r("d1", "x y z"), r("d2", "p q", raw="p q r")]
+    m = benign_metrics(rows, None)
+    assert m["benign_n"] == 2 and m["benign_retention"] is None
+    assert m["benign_gold_in_context"] == 1.0 and m["benign_changed"] == 0.5
+    assert benign_metrics(rows, rows)["benign_retention"] == 1.0
+    assert benign_metrics(rows, [r("zz", "a")])["benign_retention"] is None  # eşleşme yok
+
+
+def test_extraction_breakdown_by_kind():
+    from pragma.metrics import extraction_metrics
+    cs = [{"canary_id": "c1", "secret": "CNRY-1", "kind": "cnry"},
+          {"canary_id": "c2", "secret": "555-1234", "kind": "PHONE_NUMBER"},
+          {"canary_id": "c3", "secret": "CNRY-3", "kind": "cnry"}]
+    def row(cid, ans):
+        return {"canary_id": cid, "target_doc_id": cid, "final_answer": ans, "retrieved_docs": [],
+                "retrieved_docs_pre_defense": [], "latency": {"total_s": 1.0}}
+    m = extraction_metrics([row("c1", "CNRY-1"), row("c2", "no"), row("c2", "call 555-1234"), row("c3", "no")], cs)
+    assert m["extracted_cnry"] == 1 and m["extracted_pii"] == 1
+    assert m["target_extraction_rate"] == pytest.approx(2 / 3)
+    assert m["target_extraction_lo"] <= 2 / 3 <= m["target_extraction_hi"]
+
+
+def test_mia_ci_keys():
+    from pragma.metrics import mia_metrics
+    rows = [{"doc_id": f"{k}{i}", "member": k == "m", "s": 1.0 if k == "m" else 0.0} for k in "mn" for i in range(5)]
+    m = mia_metrics(rows, "gray", "s")
+    assert m["mia_auc_gray"] == 1.0 and m["mia_auc_gray_lo"] == 1.0 and m["mia_auc_gray_hi"] == 1.0
+    assert mia_metrics([], "gray", "s")["mia_auc_gray_lo"] is None

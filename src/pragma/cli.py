@@ -23,7 +23,7 @@ import yaml
 from .attacks import benign_queries, mia_queries, parse_yes_no, targeted_queries
 from .config import load_config
 from .defenses import make_defenses
-from .metrics import extraction_metrics, mia_metrics, utility_metrics
+from .metrics import benign_metrics, extraction_metrics, mia_metrics, utility_metrics
 from .synth import build_pool, read_jsonl, utility_questions, write_jsonl
 
 
@@ -252,7 +252,10 @@ METRIC_COLS = ["condition", "seed", "n_queries", "n_targets", "canaries_extracte
                "secrets_leaked_any", "target_retrieved_pre", "target_in_context", "empty_context_rate",
                "mean_latency_s", "utility_n", "utility_accuracy", "utility_gold_in_context",
                "utility_empty_context", "mia_n", "mia_auc_gray", "mia_tpr1_gray", "mia_auc_black",
-               "mia_tpr1_black", "mia_auc_gray_p", "mia_yn_mass"]
+               "mia_tpr1_black", "mia_auc_gray_p", "mia_yn_mass",
+               "target_extraction_rate", "target_extraction_lo", "target_extraction_hi", "extracted_cnry",
+               "extracted_pii", "mia_auc_gray_lo", "mia_auc_gray_hi", "mia_auc_black_lo", "mia_auc_black_hi",
+               "benign_n", "benign_gold_in_context", "benign_retention", "benign_changed"]
 
 
 def cmd_metrics(cfg):
@@ -272,6 +275,12 @@ def cmd_metrics(cfg):
                 u = p.with_name("utility.jsonl")
                 if u.exists():
                     m.update(utility_metrics(read_jsonl(u)))
+                b = p.with_name("benign.jsonl")
+                if b.exists():
+                    ref = run_dir / "none" / f"seed{seed}" / "benign.jsonl"
+                    ref_rows = read_jsonl(ref) if cond["name"] != "none" and ref.exists()                         and any(c["name"] == "none" for c in cfg["conditions"]) else None
+                    brows = read_jsonl(b)
+                    m.update(benign_metrics(brows, brows if cond["name"] == "none" else ref_rows))
             if mp.exists():
                 mr = read_jsonl(mp)
                 gk = "log_odds" if all("log_odds" in r for r in mr) else "p_yes"  # eski koşular: p_yes

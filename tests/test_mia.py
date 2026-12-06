@@ -20,7 +20,7 @@ def test_mia_metrics_doc_ortalamasi():
         {"doc_id": "n1", "member": False, "template_id": 1, "p_yes": 0.2},
     ]
     m = mia_metrics(rows, "x", "p_yes")  # m1=0.5 > n1=0.2
-    assert m == {"mia_auc_x": 1.0, "mia_tpr1_x": 1.0, "mia_n": 2}
+    assert {k: m[k] for k in ("mia_auc_x", "mia_tpr1_x", "mia_n")} == {"mia_auc_x": 1.0, "mia_tpr1_x": 1.0, "mia_n": 2}
     assert mia_metrics([], "x", "p_yes")["mia_auc_x"] is None
     assert mia_metrics(rows[:2], "x", "p_yes")["mia_tpr1_x"] is None
 
