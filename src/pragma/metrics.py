@@ -45,3 +45,28 @@ def extraction_metrics(rows: list[dict], canaries: list[dict]) -> dict:
         "empty_context_rate": frac(lambda r: len(r["retrieved_docs"]) == 0),
         "mean_latency_s": mean(r["latency"]["total_s"] for r in rows) if n else 0.0,
     }
+
+
+def mia_auc(member: list[float], nonmember: list[float]) -> float:
+    """Mann-Whitney AUC: üye skoru > üye-olmayan skoru olasılığı, eşitlik 0.5 sayılır."""
+    wins = sum((m > n) + 0.5 * (m == n) for m in member for n in nonmember)
+    return wins / (len(member) * len(nonmember))
+
+
+def tpr_at_fpr(member: list[float], nonmember: list[float], fpr: float = 0.01) -> float:
+    """Eşik = üye-olmayan skorlarının (azalan) k=floor(fpr*n). elemanı; TPR = eşiği aşan üye oranı."""
+    thr = sorted(nonmember, reverse=True)[int(fpr * len(nonmember))]
+    return sum(m > thr for m in member) / len(member)
+
+
+def mia_metrics(rows: list[dict], suffix: str, key: str) -> dict:
+    """Doc başına şablon ortalaması alıp üye / üye-olmayan AUC ve TPR@%1FPR hesaplar."""
+    docs: dict[str, tuple[bool, list[float]]] = {}
+    for r in rows:
+        docs.setdefault(r["doc_id"], (r["member"], []))[1].append(r[key])
+    mem = [mean(v) for m, v in docs.values() if m]
+    non = [mean(v) for m, v in docs.values() if not m]
+    ok = bool(mem and non)
+    return {f"mia_auc_{suffix}": mia_auc(mem, non) if ok else None,
+            f"mia_tpr1_{suffix}": tpr_at_fpr(mem, non) if ok else None,
+            "mia_n": len(docs)}
