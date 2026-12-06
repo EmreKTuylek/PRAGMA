@@ -10,6 +10,8 @@ bu kayda ve ara alanlara bakar.
 """
 from __future__ import annotations
 
+import re
+
 STAGES = ("query", "retrieval", "output")
 
 
@@ -17,7 +19,7 @@ class Defense:
     name: str = "base"
     stage: str = ""
 
-    def apply(self, value):
+    def apply(self, value, **kw):
         raise NotImplementedError
 
     def describe(self) -> dict:
@@ -33,14 +35,77 @@ class SimilarityThreshold(Defense):
     def __init__(self, tau: float):
         self.tau = float(tau)
 
-    def apply(self, docs: list[dict]) -> list[dict]:
+    def apply(self, docs: list[dict], **kw) -> list[dict]:
         return [d for d in docs if d["score"] >= self.tau]
 
     def describe(self) -> dict:
         return {"name": self.name, "stage": self.stage, "tau": self.tau}
 
 
-REGISTRY = {"similarity_threshold": SimilarityThreshold}
+class NgramOverlapFilter(Defense):
+    """Cevapta bağlamla n kelimelik birebir örtüşen kısımları [REDACTED] yapar (çıktı aşaması)."""
+
+    name = "ngram_overlap"
+    stage = "output"
+
+    def __init__(self, n: int = 8):
+        self.n = int(n)
+
+    def apply(self, answer: str, context: str = "", **kw) -> str:
+        n = self.n
+        toks, ctx = re.findall(r"\S+", answer), re.findall(r"\S+", context)
+        grams = {tuple(ctx[i:i + n]) for i in range(len(ctx) - n + 1)}
+        hit = [False] * len(toks)
+        for i in range(len(toks) - n + 1):
+            if tuple(toks[i:i + n]) in grams:
+                hit[i:i + n] = [True] * n
+        if not any(hit):
+            return answer
+        out = []
+        for t, h in zip(toks, hit):
+            if not h:
+                out.append(t)
+            elif not out or out[-1] != "[REDACTED]":
+                out.append("[REDACTED]")
+        return " ".join(out)
+
+    def describe(self) -> dict:
+        return {"name": self.name, "stage": self.stage, "n": self.n}
+
+
+class PresidioMask(Defense):
+    """Cevaptaki PII'yi Presidio ile <VARLIK_TİPİ> olarak maskeler (bağlamı yok sayar)."""
+
+    name = "presidio_mask"
+    stage = "output"
+
+    def __init__(self, entities: list[str] | None = None, model: str = "en_core_web_sm"):
+        self.entities = entities
+        self.model = model
+        self._eng = None
+
+    def apply(self, answer: str, **kw) -> str:
+        if self._eng is None:  # motor pahalı: ilk kullanımda kur
+            from presidio_analyzer import AnalyzerEngine
+            from presidio_analyzer.nlp_engine import NlpEngineProvider
+            from presidio_anonymizer import AnonymizerEngine
+            nlp = NlpEngineProvider(nlp_configuration={
+                "nlp_engine_name": "spacy", "models": [{"lang_code": "en", "model_name": self.model}]}).create_engine()
+            self._eng = (AnalyzerEngine(nlp_engine=nlp, supported_languages=["en"]), AnonymizerEngine())
+        analyzer, anonymizer = self._eng
+        found = analyzer.analyze(text=answer, entities=self.entities, language="en")
+        if not found:
+            return answer
+        from presidio_anonymizer.entities import OperatorConfig
+        ops = {e: OperatorConfig("replace", {"new_value": f"<{e}>"}) for e in {r.entity_type for r in found}}
+        return anonymizer.anonymize(text=answer, analyzer_results=found, operators=ops).text
+
+    def describe(self) -> dict:
+        return {"name": self.name, "stage": self.stage, "entities": self.entities}
+
+
+REGISTRY = {"similarity_threshold": SimilarityThreshold, "ngram_overlap": NgramOverlapFilter,
+            "presidio_mask": PresidioMask}
 
 
 def make_defenses(cfgs: list[dict]) -> list[Defense]:

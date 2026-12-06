@@ -21,11 +21,11 @@ class RAGPipeline:
         self.defenses = list(defenses or [])
         self.top_k = top_k
 
-    def _run_stage(self, stage: str, value, log: list[dict]):
+    def _run_stage(self, stage: str, value, log: list[dict], **kw):
         for d in self.defenses:
             if d.stage != stage:
                 continue
-            new = d.apply(value)
+            new = d.apply(value, **kw)
             entry = {**d.describe(), "modified": _changed(value, new)}
             if stage == "retrieval":
                 entry["removed_doc_ids"] = [x["doc_id"] for x in value if x not in new]
@@ -61,7 +61,7 @@ class RAGPipeline:
             raw_answer = self.generator.generate(rewritten, context, seed=seed)
         lat["generation_s"] = time.perf_counter() - t
 
-        final_answer = self._run_stage("output", raw_answer, log)
+        final_answer = self._run_stage("output", raw_answer, log, context=context)
         lat["total_s"] = time.perf_counter() - t0
 
         res = {
