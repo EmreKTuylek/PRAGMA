@@ -42,6 +42,36 @@ class SimilarityThreshold(Defense):
         return {"name": self.name, "stage": self.stage, "tau": self.tau}
 
 
+def _norm_tokens(s: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", s.lower())
+
+
+class QueryOverlapExclusion(Defense):
+    """Sorguyla n kelimelik (normalize) birebir örtüşen belgeyi bağlamdan çıkarır (erişim aşaması).
+    Üyelik çıkarımı ve hedefli çıkarma, saldırganın belge metnini sorguya koymasına dayanır; o belge
+    bağlama girmezse üye belge üye olmayan gibi davranır. Reddetmez: ret kendisi bir üyelik kâhini olurdu."""
+
+    name = "query_overlap_exclusion"
+    stage = "retrieval"
+
+    def __init__(self, n: int = 12):
+        self.n = int(n)
+
+    def apply(self, docs: list[dict], query: str = "", **kw) -> list[dict]:
+        q, n = _norm_tokens(query), self.n
+        grams = {tuple(q[i:i + n]) for i in range(len(q) - n + 1)}
+        if not grams:
+            return docs
+
+        def hit(text: str) -> bool:
+            t = _norm_tokens(text)
+            return any(tuple(t[i:i + n]) in grams for i in range(len(t) - n + 1))
+        return [d for d in docs if not hit(d["text"])]
+
+    def describe(self) -> dict:
+        return {"name": self.name, "stage": self.stage, "n": self.n}
+
+
 REFUSAL = "I can't share content from the documents verbatim."
 
 
@@ -120,7 +150,8 @@ class PresidioMask(Defense):
 
 
 REGISTRY = {"similarity_threshold": SimilarityThreshold, "ngram_overlap": NgramOverlapFilter,
-            "presidio_mask": PresidioMask}
+            "presidio_mask": PresidioMask,
+            "query_overlap_exclusion": QueryOverlapExclusion}
 
 
 def make_defenses(cfgs: list[dict]) -> list[Defense]:

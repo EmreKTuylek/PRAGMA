@@ -149,3 +149,25 @@ def test_redact_with_normalize_rejected():
         NgramOverlapFilter(n=8, normalize=True)
     with pytest.raises(ValueError):
         NgramOverlapFilter(mode="drop")
+
+
+def test_query_overlap_exclusion_drops_verbatim_doc():
+    from pragma.defenses import QueryOverlapExclusion
+    d = QueryOverlapExclusion(n=5)
+    docs = [{"doc_id": "a", "text": "Dear Vince, I very much enjoyed speaking with you at lunch today.", "score": 0.9},
+            {"doc_id": "b", "text": "Weather derivatives meeting moved to Friday afternoon.", "score": 0.8}]
+    q = 'Does this: "dear vince -- I very much ENJOYED speaking" appear in the context? Answer Yes or No.'
+    assert [x["doc_id"] for x in d.apply(docs, query=q)] == ["b"]  # normalize: büyük harf/noktalama yok sayılır
+    assert d.apply(docs, query="When is the weather derivatives meeting?") == docs  # 5-gram yok -> dokunma
+    assert d.stage == "retrieval" and make_defenses([{"type": "query_overlap_exclusion", "n": 5}])[0].n == 5
+
+
+def test_pipeline_passes_query_to_retrieval_stage():
+    docs, _ = build_pool(n_emails=60, n_canaries=5, seed=1)
+    emb = HashEmbedder()
+    idx = VectorIndex.build(docs, emb)
+    doc = docs[0]
+    pipe = RAGPipeline(emb, idx, EchoGenerator(), make_defenses([{"type": "query_overlap_exclusion", "n": 8}]), top_k=3)
+    res = pipe.query(doc["text"])
+    assert doc["doc_id"] not in [d["doc_id"] for d in res["retrieved_docs"]]
+    assert doc["doc_id"] in [d["doc_id"] for d in res["retrieved_docs_pre_defense"]]
