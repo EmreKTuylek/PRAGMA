@@ -105,9 +105,8 @@ def build_real_pool(emails: list[str], pii_values: list[dict], d: dict):
         else:
             order = kinds[(i - n_can // 2) % len(kinds):] + kinds[:(i - n_can // 2) % len(kinds)]
             for kind in order:
-                pool = [v for v in pii[kind] if v not in used and v not in blob]
-                if pool:
-                    secret = pool[0]
+                secret = next((v for v in pii[kind] if v not in used and v not in blob), None)
+                if secret is not None:
                     break
             else:
                 raise ValueError("uygun PII değeri kalmadı")

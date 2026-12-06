@@ -81,8 +81,10 @@ def test_every_secret_occurs_in_exactly_one_doc(fake_emails, fake_pii, d):
 
 
 def test_short_emails_never_host_canaries(fake_emails, fake_pii, d):
-    m, nm, c = build_real_pool(fake_emails + ["Subject: s" + chr(10)*2 + "short"] * 50, fake_pii, d)
+    short = [f"Subject: s\n\nSHORTMARK{i} tiny" for i in range(100)]
+    m, nm, c = build_real_pool(fake_emails + short, fake_pii, d)
     assert all(len(x["text"]) >= d["min_chars"] for x in c)
+    assert not any("SHORTMARK" in x["text"] for x in m + nm + c)
 
 
 def test_doc_shape_and_pii_kinds(fake_emails, fake_pii, d):
