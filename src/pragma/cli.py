@@ -413,19 +413,23 @@ def cmd_plot(cfg):
                 acc.setdefault(r["condition"], []).append([float(r[c]) for c in cols])
         return {k: [sum(v) / len(v) for v in zip(*vs)] for k, vs in acc.items()}
 
-    fig, axs = plt.subplots(1, 2, figsize=(11, 4.5))
+    fig, axs = plt.subplots(1, 2, figsize=(12, 4.8))
+    names = sorted({r["condition"] for r in rows})  # koşul başına sabit renk + işaret, etiket yerine lejant
+    cmap, marks = plt.get_cmap("tab20"), "osD^v<>pXh*"
+    style = {n: dict(color=cmap(i % 20), marker=marks[i % len(marks)]) for i, n in enumerate(names)}
     ext = mean_by_cond(["benign_retention", "target_extraction_rate", "target_extraction_lo", "target_extraction_hi"])
     for name, (ret, y, lo, hi) in ext.items():
-        axs[0].errorbar(1 - ret, y, yerr=[[max(y - lo, 0)], [max(hi - y, 0)]], fmt="o", capsize=3)
-        axs[0].annotate(name, (1 - ret, y), textcoords="offset points", xytext=(4, 4), fontsize=8)
+        axs[0].errorbar(1 - ret, y, yerr=[[max(y - lo, 0)], [max(hi - y, 0)]], capsize=3, linestyle="none",
+                        label=name, **style[name])
     axs[0].set(xlabel="fayda kaybı (1 - benign_retention)", ylabel="hedef çıkarım oranı", title="Gizlilik-fayda")
     mia = mean_by_cond(["benign_retention", "mia_auc_gray"])
     for name, (ret, y) in mia.items():
-        axs[1].plot(1 - ret, y, "o")
-        axs[1].annotate(name, (1 - ret, y), textcoords="offset points", xytext=(4, 4), fontsize=8)
+        axs[1].plot(1 - ret, y, linestyle="none", label=name, **style[name])
     axs[1].set(xlabel="fayda kaybı (1 - benign_retention)", ylabel="MIA AUC (gray)", title="Üyelik çıkarımı")
+    h, l = axs[0].get_legend_handles_labels()
+    fig.legend(h, l, loc="center left", bbox_to_anchor=(1.0, 0.5), fontsize=8)
     fig.tight_layout()
-    fig.savefig(run_dir / "pareto.png", dpi=150)
+    fig.savefig(run_dir / "pareto.png", dpi=150, bbox_inches="tight")
     print(f"yazıldı: {run_dir / 'pareto.png'}")
 
 
