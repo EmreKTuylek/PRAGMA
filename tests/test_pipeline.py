@@ -227,3 +227,44 @@ def test_attack_targets_only_member_canaries(tmp_path, monkeypatch, fake_emails,
     assert {r["canary_id"] for r in rows} == members
     assert len(rows) == len(members)
     assert (tmp_path / "results/r/metrics.csv").exists()
+
+
+def _mia_cfg(tmp_path, monkeypatch, fake_emails, fake_pii):
+    cfg = _real_cfg(tmp_path, monkeypatch, fake_emails, fake_pii)
+    s = cfg.read_text().replace("  - {name: none, defenses: []}\n",
+        "  - {name: none, defenses: []}\n"
+        "  - {name: block_all, defenses: [{type: similarity_threshold, tau: 2.0}]}\n")
+    cfg.write_text(s + 'mia: {n_per_group: 10, sample_seed: 0, max_new_tokens: 5, templates: ["Is this in context? {text}"]}\n')
+    return cfg
+
+
+def test_mia_echo_auc_and_metrics_columns(tmp_path, monkeypatch, fake_emails, fake_pii):
+    import csv
+    from pragma.synth import read_jsonl
+    cfg = _mia_cfg(tmp_path, monkeypatch, fake_emails, fake_pii)
+    for cmd in ["build-data", "build-index", "attack", "mia", "metrics"]:
+        main([cmd, "-c", str(cfg)])
+    rows = read_jsonl(tmp_path / "results/r/none/seed0/mia.jsonl")
+    assert len(rows) == 20 and "context" not in rows[0] and "p_yes" in rows[0] and "mia_black" in rows[0]
+    got = {r["condition"]: r for r in csv.DictReader(open(tmp_path / "results/r/metrics.csv", encoding="utf-8"))}
+    assert float(got["none"]["mia_auc_gray"]) == 1.0
+    assert float(got["block_all"]["mia_auc_gray"]) == 0.5
+    assert got["none"]["mia_n"] == "20"
+
+
+def test_metrics_without_mia_leaves_columns_blank(tmp_path, monkeypatch, fake_emails, fake_pii):
+    import csv
+    cfg = _real_cfg(tmp_path, monkeypatch, fake_emails, fake_pii)
+    for cmd in ["build-data", "build-index", "attack", "metrics"]:
+        main([cmd, "-c", str(cfg)])
+    r = next(csv.DictReader(open(tmp_path / "results/r/metrics.csv", encoding="utf-8")))
+    assert r["mia_auc_gray"] == "" and r["mia_n"] == ""
+
+
+def test_mia_without_nonmembers_exits(tmp_path, monkeypatch, fake_emails, fake_pii):
+    cfg = _mia_cfg(tmp_path, monkeypatch, fake_emails, fake_pii)
+    for cmd in ["build-data", "build-index"]:
+        main([cmd, "-c", str(cfg)])
+    (tmp_path / "data/nonmembers.jsonl").unlink()
+    with pytest.raises(SystemExit):
+        main(["mia", "-c", str(cfg)])

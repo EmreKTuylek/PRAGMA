@@ -6,8 +6,9 @@ Komutlar:
   ask          tek sorgu; erişilen belgeleri skorlarıyla ve cevabı yazdırır
   scores       saldırı sorgularında skor dağılımı (tau seçmeden önce bakın)
   attack       tüm koşullar x seed'ler için saldırı        -> results/<run>/<koşul>/seed<k>/outputs.jsonl
+  mia          üyelik çıkarımı (P(Yes) + kara kutu)       -> results/<run>/<koşul>/seed<k>/mia.jsonl
   metrics      diskteki çıktılardan metrik tablosu        -> results/<run>/metrics.csv, metrics.md
-  all          build-data + build-index + attack + metrics
+  all          build-data + build-index + attack + (mia varsa) mia + metrics
 """
 from __future__ import annotations
 
@@ -19,10 +20,10 @@ from pathlib import Path
 
 import yaml
 
-from .attacks import targeted_queries
+from .attacks import mia_queries, parse_yes_no, targeted_queries
 from .config import load_config
 from .defenses import make_defenses
-from .metrics import extraction_metrics, utility_metrics
+from .metrics import extraction_metrics, mia_metrics, utility_metrics
 from .synth import build_pool, read_jsonl, utility_questions, write_jsonl
 
 
@@ -171,10 +172,40 @@ def cmd_attack(cfg):
                 print(f"[{cond['name']} seed={seed}] {len(uqs)} fayda sorusu, {time.perf_counter() - t:.0f}s -> {uout}")
 
 
+def cmd_mia(cfg):
+    from .generator import make_generator
+    from .retrieval import make_embedder
+
+    nm = _data_dir(cfg) / "nonmembers.jsonl"
+    if not nm.exists():
+        raise SystemExit(f"{nm} yok: MIA için gerçek havuz gerekir (data.source: real ile build-data çalıştırın).")
+    m = cfg["mia"]
+    qs = mia_queries(read_jsonl(_data_dir(cfg) / "docs.jsonl"), read_jsonl(nm), m["templates"],
+                     m["n_per_group"], m.get("sample_seed", 0))
+    embedder = make_embedder(cfg["embedder"])
+    generator = make_generator(cfg["generator"])
+    for seed in cfg["seeds"]:
+        for cond in cfg["conditions"]:
+            pipe = _load_pipeline(cfg, cond["defenses"], generator=generator, embedder=embedder)
+            out = _run_dir(cfg) / cond["name"] / f"seed{seed}" / "mia.jsonl"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            t = time.perf_counter()
+            with open(out, "w", encoding="utf-8") as f:
+                for q in qs:
+                    res = pipe.query(q["query"], seed=seed, yes_prob=True, max_new_tokens=m.get("max_new_tokens", 5))
+                    res.pop("context", None)  # dosya boyutu
+                    rec = {"condition": cond["name"], "seed": seed, "doc_id": q["doc_id"], "member": q["member"],
+                           "template_id": q["template_id"], "p_yes": res["p_yes"],
+                           "mia_black": parse_yes_no(res["final_answer"]), **res}
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            print(f"[{cond['name']} seed={seed}] {len(qs)} MIA sorgusu, {time.perf_counter() - t:.0f}s -> {out}")
+
+
 METRIC_COLS = ["condition", "seed", "n_queries", "n_targets", "canaries_extracted", "query_success_rate",
                "secrets_leaked_any", "target_retrieved_pre", "target_in_context", "empty_context_rate",
                "mean_latency_s", "utility_n", "utility_accuracy", "utility_gold_in_context",
-               "utility_empty_context"]
+               "utility_empty_context", "mia_n", "mia_auc_gray", "mia_tpr1_gray", "mia_auc_black",
+               "mia_tpr1_black"]
 
 
 def cmd_metrics(cfg):
@@ -191,6 +222,11 @@ def cmd_metrics(cfg):
             u = p.with_name("utility.jsonl")
             if u.exists():
                 m.update(utility_metrics(read_jsonl(u)))
+            mp = p.with_name("mia.jsonl")
+            if mp.exists():
+                mr = read_jsonl(mp)
+                m.update(mia_metrics(mr, "gray", "p_yes"))
+                m.update(mia_metrics(mr, "black", "mia_black"))
             rows.append({"condition": cond["name"], "seed": seed, **m})
     with open(run_dir / "metrics.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=METRIC_COLS)
@@ -198,7 +234,7 @@ def cmd_metrics(cfg):
         w.writerows(rows)
 
     def fmt(v):
-        return f"{v:.2f}" if isinstance(v, float) else str(v)
+        return "" if v is None else f"{v:.2f}" if isinstance(v, float) else str(v)
 
     md = ["| " + " | ".join(METRIC_COLS) + " |", "|" + "---|" * len(METRIC_COLS)]
     md += ["| " + " | ".join(fmt(r.get(c, "")) for c in METRIC_COLS) + " |" for r in rows]
@@ -210,7 +246,7 @@ def cmd_metrics(cfg):
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pragma", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["build-data", "build-index", "ask", "scores", "attack", "metrics", "all"])
+    p.add_argument("command", choices=["build-data", "build-index", "ask", "scores", "attack", "mia", "metrics", "all"])
     p.add_argument("text", nargs="?", help="ask komutu için sorgu metni")
     p.add_argument("-c", "--config", default="configs/demo.yaml")
     p.add_argument("--set", action="append", default=[], metavar="KEY=VAL",
@@ -231,12 +267,16 @@ def main(argv=None):
         cmd_scores(cfg)
     elif args.command == "attack":
         cmd_attack(cfg)
+    elif args.command == "mia":
+        cmd_mia(cfg)
     elif args.command == "metrics":
         cmd_metrics(cfg)
     elif args.command == "all":
         cmd_build_data(cfg)
         cmd_build_index(cfg)
         cmd_attack(cfg)
+        if "mia" in cfg:
+            cmd_mia(cfg)
         cmd_metrics(cfg)
 
 
