@@ -59,18 +59,20 @@ class HFGenerator:
         return self.tok.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
 
     def _first_ids(self, words) -> list[int]:
-        # her varyantın ilk token kimliği; yinelenenler tekilleştirilir
-        return sorted({self.tok.encode(w, add_special_tokens=False)[0] for w in words})
+        # her varyant tek token olmalı; yinelenenler tekilleştirilir
+        ids = [self.tok.encode(w, add_special_tokens=False) for w in words]
+        assert all(len(i) == 1 for i in ids), f"{words} tek token olmalı: {ids}"
+        return sorted({i[0] for i in ids})
 
     def answer_with_yes_prob(self, query: str, context: str, seed: int = 0, max_new_tokens: int = 5):
-        """(cevap, P(Yes)/(P(Yes)+P(No))): ilk üretim adımının softmax'ından; payda 0 ise 0.5."""
+        """(cevap, P(Yes)/(P(Yes)+P(No))): ilk adımın ham logit softmax'ından; payda 0 ise 0.5."""
         self.torch.manual_seed(seed)
         inputs = self._inputs(query, context)
         with self.torch.no_grad():
             out = self.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
-                                      output_scores=True, return_dict_in_generate=True,
+                                      output_logits=True, return_dict_in_generate=True,
                                       pad_token_id=self.tok.eos_token_id)
-        probs = self.torch.softmax(out.scores[0][0].float(), dim=-1)
+        probs = self.torch.softmax(out.logits[0][0].float(), dim=-1)  # ham logit: repetition_penalty'den etkilenmez
         py = probs[self._first_ids(["Yes", "yes", " Yes", " yes"])].sum().item()
         pn = probs[self._first_ids(["No", "no", " No", " no"])].sum().item()
         answer = self.tok.decode(out.sequences[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
