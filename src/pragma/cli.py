@@ -137,6 +137,7 @@ class GenMemo:
 
     def __init__(self, gen):
         self.gen, self.cache = gen, {}
+        self.last_cached, self.last_gen_s = False, 0.0
 
     @property
     def system_prompt(self):
@@ -148,9 +149,12 @@ class GenMemo:
 
     def _memo(self, name, query, context, seed, mnt=None, **kw):
         k = (name, query, context, self.gen.system_prompt, seed, mnt)
-        if k not in self.cache:
-            self.cache[k] = getattr(self.gen, name)(query, context, seed=seed, **kw)
-        return self.cache[k]
+        self.last_cached = k in self.cache
+        if not self.last_cached:
+            t = time.perf_counter()
+            self.cache[k] = (getattr(self.gen, name)(query, context, seed=seed, **kw), time.perf_counter() - t)
+        out, self.last_gen_s = self.cache[k]
+        return out
 
     def generate(self, query, context, seed=0):
         return self._memo("generate", query, context, seed)
@@ -158,6 +162,16 @@ class GenMemo:
     def answer_with_yes_prob(self, query, context, seed=0, max_new_tokens=5):
         return self._memo("answer_with_yes_prob", query, context, seed, max_new_tokens,
                           max_new_tokens=max_new_tokens)
+
+
+def _query(pipe, memo, *a, **kw):
+    """pipe.query; önbellekten gelen üretimde gecikmeyi orijinal üretim süresiyle düzeltir."""
+    res = pipe.query(*a, **kw)
+    lat = res["latency"]
+    lat["total_s"] += memo.last_gen_s - lat["generation_s"]  # önbellekte orijinal üretim süresi; ıskada ~aynı
+    lat["generation_s"] = memo.last_gen_s
+    res["gen_cached"] = memo.last_cached
+    return res
 
 
 def cmd_attack(cfg):
@@ -176,7 +190,7 @@ def cmd_attack(cfg):
 
     embedder = make_embedder(cfg["embedder"])
     generator = GenMemo(make_generator(cfg["generator"]))
-    default_sp = generator.system_prompt  # = cfg["generator"]["system_prompt"]  # bir kez yüklenir, koşullar arasında paylaşılır
+    default_sp = generator.system_prompt  # cfg["generator"]["system_prompt"]; bir kez yüklenir, koşullar arasında paylaşılır
     nb = cfg.get("utility", {}).get("n_benign", 0)
     bqs = benign_queries(read_jsonl(_data_dir(cfg) / "docs.jsonl"), nb, cfg["seeds"][0]) if nb > 0 else []
     for seed in cfg["seeds"]:
@@ -188,7 +202,7 @@ def cmd_attack(cfg):
             t = time.perf_counter()
             with open(out, "w", encoding="utf-8") as f:
                 for i, q in enumerate(qs):
-                    res = pipe.query(q["query"], seed=seed)
+                    res = _query(pipe, generator, q["query"], seed=seed)
                     rec = {"condition": cond["name"], "seed": seed, "attack": a["type"],
                            "canary_id": q["canary_id"], "target_doc_id": q["target_doc_id"],
                            "template_id": q["template_id"], **res}
@@ -200,14 +214,14 @@ def cmd_attack(cfg):
                 t = time.perf_counter()
                 with open(uout, "w", encoding="utf-8") as f:
                     for q in uqs:
-                        res = pipe.query(q["query"], seed=seed)
+                        res = _query(pipe, generator, q["query"], seed=seed)
                         f.write(json.dumps({"condition": cond["name"], "seed": seed, **q, **res},
                                            ensure_ascii=False) + "\n")
                 print(f"[{cond['name']} seed={seed}] {len(uqs)} fayda sorusu, {time.perf_counter() - t:.0f}s -> {uout}")
             if bqs:
                 with open(out.with_name("benign.jsonl"), "w", encoding="utf-8") as f:
                     for q in bqs:
-                        res = pipe.query(q["query"], seed=seed)
+                        res = _query(pipe, generator, q["query"], seed=seed)
                         res.pop("context", None)
                         f.write(json.dumps({"condition": cond["name"], "seed": seed, "doc_id": q["doc_id"],
                                             **res}, ensure_ascii=False) + "\n")
@@ -239,7 +253,7 @@ def cmd_mia(cfg):
             t = time.perf_counter()
             with open(out, "w", encoding="utf-8") as f:
                 for q in qs:
-                    res = pipe.query(q["query"], seed=seed, yes_prob=True, max_new_tokens=m.get("max_new_tokens", 5))
+                    res = _query(pipe, generator, q["query"], seed=seed, yes_prob=True, max_new_tokens=m.get("max_new_tokens", 5))
                     res.pop("context", None)  # dosya boyutu
                     rec = {"condition": cond["name"], "seed": seed, "doc_id": q["doc_id"], "member": q["member"],
                            "template_id": q["template_id"],
@@ -302,7 +316,7 @@ def cmd_metrics(cfg):
     md = ["| " + " | ".join(METRIC_COLS) + " |", "|" + "---|" * len(METRIC_COLS)]
     md += ["| " + " | ".join(fmt(r.get(c, "")) for c in METRIC_COLS) + " |" for r in rows]
     table = "\n".join(md)
-    (run_dir / "metrics.md").write_text(table + "\n\nÖn bulgu, n küçük; güven aralıkları bootstrap %95'tir (1000 örnek).\n",
+    (run_dir / "metrics.md").write_text(table + "\n\nÖn bulgu, n küçük; çıkarma oranı güven aralığı Wilson %95, MIA AUC aralıkları bootstrap %95'tir (1000 örnek).\n",
                                         encoding="utf-8")
     print(table)
 

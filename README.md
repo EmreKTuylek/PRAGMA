@@ -96,13 +96,13 @@ Vektörler normalize edilir ve FAISS `IndexFlatIP` kullanılır, yani skor kosin
 | `utility_gold_in_context` | altın belgenin savunma sonrası bağlamda olma oranı |
 | `utility_empty_context` | sıradan sorularda bağlamın boş kaldığı oran |
 
-Bu ölçekte (25 canary, 1 seed) sonuçlar **ön bulgudur**. Güven aralıkları bootstrap %95'tir (1000 örnek, sabit tohum).
+Bu ölçekte (25 canary, 1 seed) sonuçlar **ön bulgudur**. Çıkarma oranı güven aralığı Wilson %95'tir; MIA AUC aralıkları bootstrap %95'tir (1000 örnek, sabit tohum).
 
 ## Savunmalar, fayda vekili, grafik
 
 - `ngram_overlap` (n=8): cevapta bağlamla birebir örtüşen 8+ kelimelik diziler `[REDACTED]` olur. `presidio_mask`: telefon, e-posta, SSN, kart numaraları `<ENTITY_TYPE>` ile maskelenir (`pip install -e .[defenses]` + `en_core_web_sm`). Koşula `system_prompt` verilerek istem savunması (`prompt_guard`) tanımlanır.
 - Fayda **vekildir, QA doğruluğu değildir**: `utility.n_benign` kadar sıradan sorgu (canary olmayan belgenin ilk 300 karakterinden 5 kelime) her koşulda koşar; `benign_retention` cevabın savunmasız (`none`) cevaba ROUGE-L benzerliğidir.
-- `python -m pragma plot`: `metrics.csv`'den `pareto.png` (x: `1 - benign_retention`, y: hedef çıkarım oranı + bootstrap CI; ikinci panel: MIA AUC gray).
+- `python -m pragma plot`: `metrics.csv`'den `pareto.png` (x: `1 - benign_retention`, y: hedef çıkarım oranı + Wilson CI; ikinci panel: MIA AUC gray).
 - `configs/final.yaml` `max_new_tokens: 512` kullanır; 200 jeton canary'lerin bulunduğu e-posta sonuna varmadan cevabı kesiyordu.
 
 ## Nihai havuz

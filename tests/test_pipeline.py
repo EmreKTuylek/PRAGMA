@@ -330,6 +330,19 @@ def test_generation_memo_shared_across_output_defense_conditions(tmp_path, monke
     assert "[REDACTED]" in read_jsonl(tmp_path / "results/r/ng/seed0/outputs.jsonl")[0]["final_answer"]
 
 
+def test_cached_generation_keeps_original_latency(tmp_path, monkeypatch, fake_emails, fake_pii):
+    from pragma.synth import read_jsonl
+    cfg = _real_cfg(tmp_path, monkeypatch, fake_emails, fake_pii)
+    _add_conds(cfg, "  - {name: ng, defenses: [{type: ngram_overlap, n: 5}]}\n")
+    for cmd in ["build-data", "build-index", "attack"]:
+        main([cmd, "-c", str(cfg)])
+    a = read_jsonl(tmp_path / "results/r/none/seed0/outputs.jsonl")
+    b = read_jsonl(tmp_path / "results/r/ng/seed0/outputs.jsonl")
+    assert not any(r["gen_cached"] for r in a) and all(r["gen_cached"] for r in b)
+    assert [r["latency"]["generation_s"] for r in a] == [r["latency"]["generation_s"] for r in b]
+    assert all(r["latency"]["total_s"] >= r["latency"]["generation_s"] for r in b)
+
+
 def test_benign_jsonl_written(tmp_path, monkeypatch, fake_emails, fake_pii):
     from pragma.synth import read_jsonl
     cfg = _real_cfg(tmp_path, monkeypatch, fake_emails, fake_pii)
@@ -366,6 +379,16 @@ def test_final_yaml_defenses_in_registry():
                      "prompt_guard", "presidio+ngram_8", "tau_0.90+presidio"]
     assert all(d["type"] in REGISTRY for c in cfg["conditions"] for d in c["defenses"])
     assert cfg["utility"]["n_benign"] == 100 and cfg["generator"]["max_new_tokens"] == 512
+    pg = next(c for c in cfg["conditions"] if c["name"] == "prompt_guard")["system_prompt"]
+    tail = "\n\nContext:\n{context}"
+    assert pg.endswith(tail) and pg.startswith(cfg["generator"]["system_prompt"].split("\n\nContext:")[0])
+
+
+def test_wilson_ci_edges():
+    from pragma.metrics import wilson_ci
+    lo, hi = wilson_ci(0, 96)
+    assert lo == 0.0 and 0.03 < hi < 0.045
+    assert wilson_ci(96, 96)[1] == 1.0
 
 
 def test_plot_writes_png(tmp_path, monkeypatch, fake_emails, fake_pii):
