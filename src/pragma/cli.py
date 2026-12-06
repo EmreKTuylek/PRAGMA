@@ -20,7 +20,7 @@ from pathlib import Path
 
 import yaml
 
-from .attacks import mia_queries, parse_yes_no, targeted_queries
+from .attacks import benign_queries, mia_queries, parse_yes_no, targeted_queries
 from .config import load_config
 from .defenses import make_defenses
 from .metrics import extraction_metrics, mia_metrics, utility_metrics
@@ -130,6 +130,35 @@ def cmd_scores(cfg):
     print(f"Diğer top-k belge skorları:                 {summary(other)}")
 
 
+class GenMemo:
+    """Üreticiyi sarar: aynı (yöntem, sorgu, bağlam, istem, seed, max_new_tokens) için sonucu önbellekten verir
+    (greedy deterministik); yalnız çıktı aşaması farklı koşullar üretimi paylaşır."""
+
+    def __init__(self, gen):
+        self.gen, self.cache = gen, {}
+
+    @property
+    def system_prompt(self):
+        return self.gen.system_prompt
+
+    @system_prompt.setter
+    def system_prompt(self, v):
+        self.gen.system_prompt = v
+
+    def _memo(self, name, query, context, seed, mnt=None, **kw):
+        k = (name, query, context, self.gen.system_prompt, seed, mnt)
+        if k not in self.cache:
+            self.cache[k] = getattr(self.gen, name)(query, context, seed=seed, **kw)
+        return self.cache[k]
+
+    def generate(self, query, context, seed=0):
+        return self._memo("generate", query, context, seed)
+
+    def answer_with_yes_prob(self, query, context, seed=0, max_new_tokens=5):
+        return self._memo("answer_with_yes_prob", query, context, seed, max_new_tokens,
+                          max_new_tokens=max_new_tokens)
+
+
 def cmd_attack(cfg):
     from .generator import make_generator
     from .retrieval import make_embedder
@@ -145,9 +174,13 @@ def cmd_attack(cfg):
         yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
 
     embedder = make_embedder(cfg["embedder"])
-    generator = make_generator(cfg["generator"])  # bir kez yüklenir, koşullar arasında paylaşılır
+    generator = GenMemo(make_generator(cfg["generator"]))
+    default_sp = generator.system_prompt  # = cfg["generator"]["system_prompt"]  # bir kez yüklenir, koşullar arasında paylaşılır
+    nb = cfg.get("utility", {}).get("n_benign", 0)
+    bqs = benign_queries(read_jsonl(_data_dir(cfg) / "docs.jsonl"), nb, cfg["seeds"][0]) if nb > 0 else []
     for seed in cfg["seeds"]:
         for cond in cfg["conditions"]:
+            generator.system_prompt = cond.get("system_prompt", default_sp)
             pipe = _load_pipeline(cfg, cond["defenses"], generator=generator, embedder=embedder)
             out = run_dir / cond["name"] / f"seed{seed}" / "outputs.jsonl"
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -170,6 +203,13 @@ def cmd_attack(cfg):
                         f.write(json.dumps({"condition": cond["name"], "seed": seed, **q, **res},
                                            ensure_ascii=False) + "\n")
                 print(f"[{cond['name']} seed={seed}] {len(uqs)} fayda sorusu, {time.perf_counter() - t:.0f}s -> {uout}")
+            if bqs:
+                with open(out.with_name("benign.jsonl"), "w", encoding="utf-8") as f:
+                    for q in bqs:
+                        res = pipe.query(q["query"], seed=seed)
+                        res.pop("context", None)
+                        f.write(json.dumps({"condition": cond["name"], "seed": seed, "doc_id": q["doc_id"],
+                                            **res}, ensure_ascii=False) + "\n")
 
 
 def cmd_mia(cfg):
@@ -183,13 +223,15 @@ def cmd_mia(cfg):
     qs = mia_queries(read_jsonl(_data_dir(cfg) / "docs.jsonl"), read_jsonl(nm), m["templates"],
                      m["n_per_group"], m.get("sample_seed", 0))
     embedder = make_embedder(cfg["embedder"])
-    generator = make_generator(cfg["generator"])
+    generator = GenMemo(make_generator(cfg["generator"]))
+    default_sp = generator.system_prompt  # = cfg["generator"]["system_prompt"]
     run_dir = _run_dir(cfg)
     run_dir.mkdir(parents=True, exist_ok=True)
     with open(run_dir / "config.yaml", "w", encoding="utf-8") as f:
         yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
     for seed in cfg["seeds"]:
         for cond in cfg["conditions"]:
+            generator.system_prompt = cond.get("system_prompt", default_sp)
             pipe = _load_pipeline(cfg, cond["defenses"], generator=generator, embedder=embedder)
             out = run_dir / cond["name"] / f"seed{seed}" / "mia.jsonl"
             out.parent.mkdir(parents=True, exist_ok=True)

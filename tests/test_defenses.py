@@ -51,3 +51,28 @@ def test_presidio_masks_phone_email_keeps_canary():
     out = m.apply("Call 415-555-2671 or mail a@b.com")
     assert "415-555-2671" not in out and "a@b.com" not in out
     assert m.apply("CNRY-AB12-CD34") == "CNRY-AB12-CD34"
+
+
+# --- benign sorgular ---------------------------------------------------------
+
+def _members():
+    base = "Quarterly zebra budget memo quokka review xylophone meeting"
+    docs = [{"doc_id": f"d{i}", "is_canary": i == 0,
+             "text": f"{base} uniq{'abcdefghij'[i]}word extra{'abcdefghij'[i]}token " + "tail" * 100 + " SECRETLATE"}
+            for i in range(10)]
+    docs.append({"doc_id": "short", "is_canary": False, "text": "the and for"})
+    return docs
+
+
+def test_benign_queries_selection_template_determinism():
+    from pragma.attacks import benign_queries
+    docs = _members()
+    qs = benign_queries(docs, 5, seed=3)
+    assert qs == benign_queries(docs, 5, seed=3)
+    assert qs and all(q["doc_id"] not in ("d0", "short") for q in qs)  # canary ve <5 kelimelik elenir
+    for q in qs:
+        w = q["words"]
+        assert len(w) == 5 and "SECRETLATE" not in w
+        assert q["query"] == f'What does the email mentioning "{", ".join(w)}" say? Summarize it briefly.'
+        assert all(x in docs[int(q["doc_id"][1:])]["text"][:300] for x in w)
+        assert any(x.startswith(("uniq", "extra")) for x in w)  # en nadir kelimeler öne çıkar

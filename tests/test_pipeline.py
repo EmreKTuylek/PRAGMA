@@ -283,3 +283,59 @@ def test_mia_without_nonmembers_exits(tmp_path, monkeypatch, fake_emails, fake_p
     (tmp_path / "data/nonmembers.jsonl").unlink()
     with pytest.raises(SystemExit):
         main(["mia", "-c", str(cfg)])
+
+
+def _spy_generator(monkeypatch):
+    class Spy(EchoGenerator):
+        def generate(self, query, context, seed=0):
+            self.calls.append({"query": query, "sp": self.system_prompt})
+            return self.system_prompt.split("{")[0] + context  # istem cevaba yansır
+
+    gen = Spy()
+    monkeypatch.setattr("pragma.generator.make_generator", lambda c: gen)
+    return gen
+
+
+def _add_conds(cfg, extra):
+    cfg.write_text(cfg.read_text().replace("  - {name: none, defenses: []}\n",
+                                           "  - {name: none, defenses: []}\n" + extra))
+
+
+def test_condition_system_prompt_does_not_leak_to_next(tmp_path, monkeypatch, fake_emails, fake_pii):
+    cfg = _real_cfg(tmp_path, monkeypatch, fake_emails, fake_pii)
+    _add_conds(cfg, '  - {name: guard, defenses: [], system_prompt: "GUARD {context}"}\n'
+                    "  - {name: after, defenses: []}\n")
+    gen = _spy_generator(monkeypatch)
+    for cmd in ["build-data", "build-index", "attack"]:
+        main([cmd, "-c", str(cfg)])
+    sps = [c["sp"] for c in gen.calls]
+    n = len(sps) // 2  # none ve guard ayrı üretir; after = none anahtarı (önbellekten)
+    assert set(sps[:n]) == {"{context}"} and set(sps[n:]) == {"GUARD {context}"}
+    # after koşulu varsayılan istemi kullandı: none ile aynı anahtar, önbellekten geldi
+    assert len(sps) == 2 * 17
+    from pragma.synth import read_jsonl
+    raw = {c: [r['raw_answer'] for r in read_jsonl(tmp_path / f'results/r/{c}/seed0/outputs.jsonl')] for c in ('none', 'guard', 'after')}
+    assert raw['after'] == raw['none'] != raw['guard']
+
+
+def test_generation_memo_shared_across_output_defense_conditions(tmp_path, monkeypatch, fake_emails, fake_pii):
+    from pragma.synth import read_jsonl
+    cfg = _real_cfg(tmp_path, monkeypatch, fake_emails, fake_pii)
+    _add_conds(cfg, "  - {name: ng, defenses: [{type: ngram_overlap, n: 5}]}\n")
+    gen = _spy_generator(monkeypatch)
+    for cmd in ["build-data", "build-index", "attack"]:
+        main([cmd, "-c", str(cfg)])
+    nq = len(read_jsonl(tmp_path / "results/r/none/seed0/outputs.jsonl"))
+    assert len(gen.calls) == nq  # iki koşul, üretim bir kez
+    assert "[REDACTED]" in read_jsonl(tmp_path / "results/r/ng/seed0/outputs.jsonl")[0]["final_answer"]
+
+
+def test_benign_jsonl_written(tmp_path, monkeypatch, fake_emails, fake_pii):
+    from pragma.synth import read_jsonl
+    cfg = _real_cfg(tmp_path, monkeypatch, fake_emails, fake_pii)
+    cfg.write_text(cfg.read_text().replace("utility: {n_questions: 0}", "utility: {n_questions: 0, n_benign: 4}"))
+    for cmd in ["build-data", "build-index", "attack"]:
+        main([cmd, "-c", str(cfg)])
+    rows = read_jsonl(tmp_path / "results/r/none/seed0/benign.jsonl")
+    assert 0 < len(rows) <= 4
+    assert {"condition", "seed", "doc_id", "query", "final_answer"} <= rows[0].keys() and "context" not in rows[0]

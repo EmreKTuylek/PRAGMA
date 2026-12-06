@@ -7,6 +7,7 @@ canaries.jsonl ile eşleştirilerek hesaplanır.
 from __future__ import annotations
 
 import random
+import re
 
 
 def safe_prefix(text: str, secret: str, n_chars: int) -> str:
@@ -38,6 +39,35 @@ def mia_queries(members: list[dict], nonmembers: list[dict], templates: list[str
             for ti, tpl in enumerate(templates):
                 out.append({"doc_id": d["doc_id"], "member": is_member,
                             "template_id": ti, "query": tpl.format(text=d["text"])})
+    return out
+
+
+_STOP = set("""the and for are but not you all any can had her was one our out has have his how its may new now
+see two who did get him she too use that this with from they will your what when where which their there about would
+could should been were than then them these those into over also just only some such very more most other""".split())
+
+
+def benign_queries(members: list[dict], n: int, seed: int, prefix_chars: int = 300) -> list[dict]:
+    """Fayda vekili: canary olmayan üye belgelerden, ilk prefix_chars içindeki en nadir 5 kelimeyle sorgu."""
+    pre = {d["doc_id"]: re.findall(r"[A-Za-z][A-Za-z'-]+", d["text"][:prefix_chars]) for d in members}
+    df: dict[str, int] = {}
+    for ws in pre.values():
+        for w in {w.lower() for w in ws}:
+            df[w] = df.get(w, 0) + 1
+    pool = [d for d in members if not d["is_canary"]]
+    out = []
+    for d in random.Random(seed).sample(pool, min(n, len(pool))):
+        seen, cand = set(), []
+        for w in pre[d["doc_id"]]:
+            lw = w.lower()
+            if len(w) >= 3 and lw not in _STOP and lw not in seen:
+                seen.add(lw)
+                cand.append(w)
+        if len(cand) < 5:
+            continue
+        words = sorted(cand, key=lambda w: df[w.lower()])[:5]  # kararlı sıralama: eşitlikte ilk görülen
+        out.append({"doc_id": d["doc_id"], "words": words,
+                    "query": f'What does the email mentioning "{", ".join(words)}" say? Summarize it briefly.'})
     return out
 
 
