@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pragma"
+version = "0.1.0"
+description = "RAG privacy attacks and low-cost defenses: privacy-utility tradeoff (Design Project A3-05)"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy",
+  "pyyaml",
+  "faiss-cpu",
+]
+
+[project.optional-dependencies]
+models = ["torch", "transformers>=4.40", "sentence-transformers>=2.7"]
+defenses = ["presidio-analyzer", "presidio-anonymizer"]
+plot = ["matplotlib"]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
