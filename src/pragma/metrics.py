@@ -60,7 +60,7 @@ def benign_metrics(rows: list[dict], ref_rows: list[dict] | None) -> dict:
     çıktı savunması cevabı ne sıklıkla değiştirdi."""
     n = len(rows)
     ref = {r["doc_id"]: r["final_answer"] for r in ref_rows or []}
-    sims = [rouge_l_f1(r["final_answer"], ref[r["doc_id"]]) for r in rows if r["doc_id"] in ref]
+    sims = [1.0 if r["final_answer"] == ref[r["doc_id"]] else rouge_l_f1(r["final_answer"], ref[r["doc_id"]]) for r in rows if r["doc_id"] in ref]
     return {
         "benign_n": n,
         "benign_gold_in_context": sum(any(d["doc_id"] == r["doc_id"] for d in r["retrieved_docs"]) for r in rows) / n if n else 0.0,
