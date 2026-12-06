@@ -16,7 +16,15 @@ def test_clean_rejects_too_short_and_too_long():
     assert clean_email(RAW, min_chars=100, max_chars=50) is None
 
 
-def test_clean_forwarded_cut_and_missing_subject():
-    raw = "From: a@b.c\n\n" + "x " * 100 + "\n----- Forwarded by Joe -----\nfwd text"
-    out = clean_email(raw, min_chars=10, max_chars=5000)
-    assert out.startswith("Subject: \n\n") and "fwd text" not in out
+def test_clean_headerless_lotus_reply_cut():
+    raw = ("Chris,\n\n" + "Thanks for the invitation to the meeting. " * 5 +
+           '\n"Chris Strickland" <chris@lacimagroup.com> on 02/06/2001 02:20:52 AM\n'
+           "quoted text here")
+    out = clean_email(raw, min_chars=50, max_chars=5000)
+    assert out.startswith("Chris,") and not out.startswith("Subject:")
+    assert "quoted text" not in out and "Strickland" not in out
+
+
+def test_clean_text_starting_with_forward_marker_is_none():
+    raw = "---------------------- Forwarded by Vince J Kaminski/HOU/ECT on 05/01/2001\n" + "x " * 100
+    assert clean_email(raw, min_chars=10, max_chars=5000) is None
