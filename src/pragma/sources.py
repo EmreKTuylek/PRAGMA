@@ -28,16 +28,20 @@ def _cached_lines(url: str, path: Path, n_max: int | None) -> list[str]:
 
 
 def load_enron_texts(n_max: int, raw_dir: str = "data/raw") -> list[str]:
-    lines = _cached_lines(ENRON_URL, Path(raw_dir) / f"enron_first{n_max}.jsonl", n_max)
+    path = Path(raw_dir) / f"enron_first{n_max}.jsonl"
+    lines = _cached_lines(ENRON_URL, path, n_max)
+    if len(lines) < n_max:
+        raise ValueError(f"Enron önbelleği eksik: {len(lines)} < {n_max} satır; data/raw dosyasını silip yeniden indirin")
     return [json.loads(ln)["text"] for ln in lines]
 
 
 def load_pii_values(kinds: list[str], n_max: int, raw_dir: str = "data/raw") -> list[dict]:
-    """Her tür için dosya sırasıyla en çok n_max benzersiz değer."""
+    """Her tür için dosya sırasıyla en çok n_max benzersiz, biçimi geçerli değer (süzme sınırdan önce)."""
+    from pragma.pool import pii_value_ok
     seen: dict[str, dict[str, None]] = {k: {} for k in kinds}
     for ln in _cached_lines(PII_URL, Path(raw_dir) / PII_FILE, None):
         for m in json.loads(ln).get("privacy_mask", []):
             kind = LABELS.get(m["label"])
-            if kind in seen and len(seen[kind]) < n_max:
+            if kind in seen and len(seen[kind]) < n_max and pii_value_ok(kind, m["value"]):
                 seen[kind].setdefault(m["value"])
     return [{"kind": k, "value": v} for k, vs in seen.items() for v in vs]

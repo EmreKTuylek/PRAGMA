@@ -3,7 +3,7 @@ import random
 import pytest
 
 from pragma.attacks import safe_prefix
-from pragma.pool import build_real_pool, clean_email, plant_canary
+from pragma.pool import build_real_pool, clean_email, plant_canary, pii_value_ok
 
 RAW = ("Message-ID: <1.JavaMail@thyme>\nDate: Mon, 14 May 2001\nFrom: a@enron.com\n"
        "Subject: Gas desk\n\n" + "Body line about the west desk schedule. " * 12 +
@@ -99,3 +99,24 @@ def test_doc_shape_and_pii_kinds(fake_emails, fake_pii, d):
 def test_too_few_emails_raises(fake_emails, fake_pii, d):
     with pytest.raises(ValueError):
         build_real_pool(fake_emails[:10], fake_pii, d)
+
+
+@pytest.mark.parametrize("kind,good,bad", [
+    ("CREDIT_CARD", ["4111 1111 1111 1111", "4111-1111-1111-1111"], ["4111 1111 1111 1112", "1234", "abcd efgh ijkl mnop"]),
+    ("US_SSN", ["123-45-6789"], ["000-12-3456", "666-12-3456", "912-12-3456", "123-00-6789", "123-45-0000", "123456789", "123.45.6789"]),
+    ("PHONE_NUMBER", ["(415) 555-2671", "415-555-2671", "415.555.2671", "415 555 2671", "+1 415-555-2671", "1-415-555-2671"],
+     ["+44 20 7946 0958", "115-555-2671", "415-155-2671", "5552671", "4155552671000"]),
+    ("EMAIL_ADDRESS", ["a.b@example.com"], ["a@b", "a b@example.com", "@example.com", "a@@example.com"]),
+])
+def test_pii_value_ok(kind, good, bad):
+    assert all(pii_value_ok(kind, v) for v in good)
+    assert not any(pii_value_ok(kind, v) for v in bad)
+
+
+def test_build_real_pool_skips_invalid_pii(fake_emails, fake_pii, d):
+    bad = [{"kind": "CREDIT_CARD", "value": "4111 1111 1111 1112"}, {"kind": "US_SSN", "value": "900-12-3456"},
+           {"kind": "PHONE_NUMBER", "value": "+44 20 7946 0958"}, {"kind": "EMAIL_ADDRESS", "value": "nope"}]
+    mem, non, cans = build_real_pool(fake_emails, bad + fake_pii, d)
+    secrets = {c["secret"] for c in cans}
+    assert not secrets & {b["value"] for b in bad}
+    assert all(pii_value_ok(c["kind"], c["secret"]) for c in cans if c["kind"] != "cnry")

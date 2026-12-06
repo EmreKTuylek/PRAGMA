@@ -8,12 +8,20 @@ def fake_emails():
             for i in range(200)]
 
 
+def _card(i):
+    s = f"411111111{i:05d}"[:15]
+    for c in range(10):
+        n = s + str(c)
+        if sum(sum(divmod(int(x) * (1 + j % 2), 10)) for j, x in enumerate(reversed(n))) % 10 == 0:
+            return n
+
+
 @pytest.fixture
 def fake_pii():
-    kinds = {"PHONE_NUMBER": lambda i: f"+1-555-01{i:02d}-7788",
+    kinds = {"PHONE_NUMBER": lambda i: f"+1-415-555-{1000 + i}",
              "EMAIL_ADDRESS": lambda i: f"user{i}@example.com",
-             "US_SSN": lambda i: f"900-12-{1000 + i}",
-             "CREDIT_CARD": lambda i: f"4000-1234-5678-{1000 + i}"}
+             "US_SSN": lambda i: f"123-45-{1000 + i}",
+             "CREDIT_CARD": lambda i: _card(i)}
     return [{"kind": k, "value": f(i)} for k, f in kinds.items() for i in range(10)]
 
 
