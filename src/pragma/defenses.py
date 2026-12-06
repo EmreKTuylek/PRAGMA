@@ -80,7 +80,7 @@ class PresidioMask(Defense):
     stage = "output"
 
     def __init__(self, entities: list[str] | None = None, model: str = "en_core_web_sm"):
-        self.entities = entities
+        self.entities = entities or ["PHONE_NUMBER", "EMAIL_ADDRESS", "US_SSN", "CREDIT_CARD"]
         self.model = model
         self._eng = None
 

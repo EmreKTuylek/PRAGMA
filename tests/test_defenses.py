@@ -76,3 +76,13 @@ def test_benign_queries_selection_template_determinism():
         assert q["query"] == f'What does the email mentioning "{", ".join(w)}" say? Summarize it briefly.'
         assert all(x in docs[int(q["doc_id"][1:])]["text"][:300] for x in w)
         assert any(x.startswith(("uniq", "extra")) for x in w)  # en nadir kelimeler öne çıkar
+
+
+def test_presidio_default_entities_skip_person():
+    pytest.importorskip("presidio_analyzer")
+    pytest.importorskip("presidio_anonymizer")
+    spacy = pytest.importorskip("spacy")
+    if not spacy.util.is_package("en_core_web_sm"):
+        pytest.skip("spaCy modeli yok")
+    out = PresidioMask().apply("John Smith called 415-555-2671")
+    assert "John Smith" in out and "415-555-2671" not in out
