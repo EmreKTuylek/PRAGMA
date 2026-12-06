@@ -9,7 +9,7 @@ def fake_emails():
 
 
 def _card(i):
-    s = f"411111111{i:05d}"[:15]
+    s = f"4111111111{i:05d}"  # 15 hane + Luhn = 16 haneli Visa
     for c in range(10):
         n = s + str(c)
         if sum(sum(divmod(int(x) * (1 + j % 2), 10)) for j, x in enumerate(reversed(n))) % 10 == 0:

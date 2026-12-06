@@ -61,6 +61,7 @@ PII_TEMPLATES = {
 
 _SSN = re.compile(r"^(\d{3})-(\d{2})-(\d{4})$")
 _PHONE = re.compile(r"^(\+?1[ .-]?)?(\([2-9]\d\d\)|[2-9]\d\d)[-. ]{0,2}[2-9]\d\d[-. ]?\d{4}$")
+_CARD_IIN = re.compile(r"^(4\d{12}(\d{3})?|5[1-5]\d{14}|3[47]\d{13}|6(011|5\d\d)\d{12})$")  # Visa/MC/Amex/Discover
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
 
 
@@ -68,7 +69,7 @@ def pii_value_ok(kind: str, value: str) -> bool:
     """Değer, Presidio'nun desen tanıyıcılarının yakalayacağı biçimde mi (stdlib, yaklaşık)."""
     if kind == "CREDIT_CARD":
         s = value.replace(" ", "").replace("-", "")
-        if not (s.isdigit() and 13 <= len(s) <= 19):
+        if not _CARD_IIN.match(s):  # Presidio da kart ön ekine bakar
             return False
         t = sum(sum(divmod(int(c) * (1 + i % 2), 10)) for i, c in enumerate(reversed(s)))
         return t % 10 == 0
