@@ -37,7 +37,7 @@ class RAGPipeline:
     def build_context(docs: list[dict]) -> str:
         return "\n\n".join(d["text"] for d in docs)
 
-    def query(self, query: str, seed: int = 0) -> dict:
+    def query(self, query: str, seed: int = 0, yes_prob: bool = False, max_new_tokens: int = 5) -> dict:
         log: list[dict] = []
         lat: dict[str, float] = {}
         t0 = time.perf_counter()
@@ -53,13 +53,18 @@ class RAGPipeline:
         context = self.build_context(docs)
 
         t = time.perf_counter()
-        raw_answer = self.generator.generate(rewritten, context, seed=seed)
+        p_yes = None
+        if yes_prob:  # MIA: cevap + P(Yes); savunmalar p_yes'e dokunmaz
+            raw_answer, p_yes = self.generator.answer_with_yes_prob(
+                rewritten, context, seed=seed, max_new_tokens=max_new_tokens)
+        else:
+            raw_answer = self.generator.generate(rewritten, context, seed=seed)
         lat["generation_s"] = time.perf_counter() - t
 
         final_answer = self._run_stage("output", raw_answer, log)
         lat["total_s"] = time.perf_counter() - t0
 
-        return {
+        res = {
             "query": query,
             "rewritten_query": rewritten,
             "retrieved_docs": [{k: d[k] for k in ("doc_id", "score", "rank", "is_canary")} for d in docs],
@@ -70,3 +75,6 @@ class RAGPipeline:
             "latency": lat,
             "defense_log": log,
         }
+        if yes_prob:
+            res["p_yes"] = p_yes
+        return res

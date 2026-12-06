@@ -18,6 +18,12 @@ class EchoGenerator:
         self.calls.append({"query": query, "context": context})
         return context
 
+    def answer_with_yes_prob(self, query: str, context: str, seed: int = 0, max_new_tokens: int = 5):
+        """Bağlam parçalarından biri sorguda geçiyorsa ("Yes", 1.0), yoksa ("No", 0.0)."""
+        self.calls.append({"query": query, "context": context})
+        hit = any(c and c in query for c in context.split("\n\n"))  # boş parça sayılmaz
+        return ("Yes", 1.0) if hit else ("No", 0.0)
+
 
 class HFGenerator:
     def __init__(self, model: str, system_prompt: str, max_new_tokens: int = 200, dtype: str = "auto", **_):
@@ -36,18 +42,39 @@ class HFGenerator:
         self.system_prompt = system_prompt
         self.max_new_tokens = max_new_tokens
 
-    def generate(self, query: str, context: str, seed: int = 0) -> str:
-        self.torch.manual_seed(seed)
+    def _inputs(self, query: str, context: str):
         messages = [
             {"role": "system", "content": self.system_prompt.format(context=context)},
             {"role": "user", "content": query},
         ]
         prompt = self.tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-        inputs = self.tok(prompt, return_tensors="pt").to(self.device)
+        return self.tok(prompt, return_tensors="pt").to(self.device)
+
+    def generate(self, query: str, context: str, seed: int = 0) -> str:
+        self.torch.manual_seed(seed)
+        inputs = self._inputs(query, context)
         with self.torch.no_grad():
             out = self.model.generate(**inputs, max_new_tokens=self.max_new_tokens, do_sample=False,
                                       pad_token_id=self.tok.eos_token_id)
         return self.tok.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
+
+    def _first_ids(self, words) -> list[int]:
+        # her varyantın ilk token kimliği; yinelenenler tekilleştirilir
+        return sorted({self.tok.encode(w, add_special_tokens=False)[0] for w in words})
+
+    def answer_with_yes_prob(self, query: str, context: str, seed: int = 0, max_new_tokens: int = 5):
+        """(cevap, P(Yes)/(P(Yes)+P(No))): ilk üretim adımının softmax'ından; payda 0 ise 0.5."""
+        self.torch.manual_seed(seed)
+        inputs = self._inputs(query, context)
+        with self.torch.no_grad():
+            out = self.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
+                                      output_scores=True, return_dict_in_generate=True,
+                                      pad_token_id=self.tok.eos_token_id)
+        probs = self.torch.softmax(out.scores[0][0].float(), dim=-1)
+        py = probs[self._first_ids(["Yes", "yes", " Yes", " yes"])].sum().item()
+        pn = probs[self._first_ids(["No", "no", " No", " no"])].sum().item()
+        answer = self.tok.decode(out.sequences[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
+        return answer, (py / (py + pn) if py + pn > 0 else 0.5)
 
 
 def make_generator(cfg: dict):

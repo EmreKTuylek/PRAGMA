@@ -40,3 +40,34 @@ def test_mia_queries_ve_parse():
     assert parse_yes_no(" Yes, it does") == 1.0
     assert parse_yes_no("no.") == 0.0
     assert parse_yes_no("I cannot tell") == 0.5
+
+
+# --- P(Yes): echo + hash ---------------------------------------------------------
+
+def _mia_pipe(tau=None):
+    from pragma.defenses import SimilarityThreshold
+    from pragma.generator import EchoGenerator
+    from pragma.pipeline import RAGPipeline
+    from pragma.retrieval import HashEmbedder, VectorIndex
+    from pragma.synth import build_pool
+    docs, _ = build_pool(n_emails=30, n_canaries=3, seed=1)
+    idx = VectorIndex.build(docs[:20], HashEmbedder())
+    defs = [SimilarityThreshold(tau)] if tau is not None else []
+    return RAGPipeline(HashEmbedder(), idx, EchoGenerator(), defs, top_k=3), docs
+
+
+def test_p_yes_uye_ve_uye_degil():
+    pipe, docs = _mia_pipe()
+    assert pipe.query(docs[0]["text"], yes_prob=True)["p_yes"] == 1.0
+    assert pipe.query(docs[25]["text"], yes_prob=True)["p_yes"] == 0.0
+
+
+def test_p_yes_bos_baglam_cokmez():
+    pipe, docs = _mia_pipe(tau=2.0)
+    res = pipe.query(docs[0]["text"], yes_prob=True)
+    assert res["context"] == "" and res["p_yes"] == 0.0 and res["raw_answer"] == "No"
+
+
+def test_yes_prob_kapaliyken_p_yes_yok():
+    pipe, docs = _mia_pipe()
+    assert "p_yes" not in pipe.query(docs[0]["text"])
