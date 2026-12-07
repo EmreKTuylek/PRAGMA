@@ -1,4 +1,4 @@
-# Adaptif MIA (yalnız mia komutu): aday metin yerine belgenin en nadir 14 kelimesi (min_shared=15'i tanım gereği atlatır).
+# Adaptif MIA (yalnız mia komutu): aday metin yerine belgenin en nadir kelimeleri; şablon dahil belgeyle ortak (>=4 harf) kelime <= 14 (min_shared=15 tetiklenmez; seed 0 verisinde 0/2000 doğrulandı).
 run_name: final_qoe_kw
 data:
   source: real

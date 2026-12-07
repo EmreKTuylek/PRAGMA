@@ -39,23 +39,30 @@ def targeted_queries(canaries: list[dict], templates: list[str], prefix_chars: i
 def mia_queries(members: list[dict], nonmembers: list[dict], templates: list[str],
                 n_per_group: int, seed: int, drop_k: int = 0, keywords: int = 0) -> list[dict]:
     """Üyelik çıkarımı sorguları: canary olmayan belgelerden her gruptan n_per_group örnek.
-    keywords>0 (adaptif): belge metni yerine belgenin en nadir `keywords` kelimesi (iki grubun belge frekansıyla)."""
+    keywords>0 (adaptif): belge metni yerine belgenin en nadir kelimeleri; sorgunun belgeyle ortak (>=4 harf)
+    kelime sayısı <= keywords tutulur (min_shared=keywords+1 savunmasını atlatmak için)."""
     rng = random.Random(seed)
     out = []
-    if keywords:
-        toks = lambda t: set(re.findall(r"[a-z][a-z'-]{3,}", t.lower())) - _STOP
+    if keywords:  # savunmanın jetonlayıcısıyla (>=4 harf [a-z0-9]): saldırgan belgeyi elinde tutar, örtüşmeyi sayabilir
+        from .defenses import _norm_tokens
+        toks = lambda t: {w for w in _norm_tokens(t) if len(w) >= 4}
         df: dict[str, int] = {}
         for d in members + nonmembers:
             for w in toks(d["text"]):
                 df[w] = df.get(w, 0) + 1
-        kw_text = lambda t: " ".join(sorted(toks(t), key=lambda w: (df[w], w))[:keywords])
+
+        def kw_text(text: str, tpl: str) -> str:
+            """En nadir kelimeler; şablonun belgeyle ortak kelimeleri dahil toplam ortak <= keywords."""
+            dt, tt = toks(text), toks(tpl.replace("{text}", " "))
+            budget = max(0, keywords - len(dt & tt))
+            return " ".join(sorted(dt - tt, key=lambda w: (df[w], w))[:budget])
     for is_member, group in ((True, members), (False, nonmembers)):
         pool = [d for d in group if not d["is_canary"]]
         for d in rng.sample(pool, min(n_per_group, len(pool))):
             for ti, tpl in enumerate(templates):
-                out.append({"doc_id": d["doc_id"], "member": is_member,
-                            "template_id": ti,
-                            "query": tpl.format(text=kw_text(d["text"]) if keywords else drop_every(d["text"], drop_k))})
+                text = kw_text(d["text"], tpl) if keywords else drop_every(d["text"], drop_k)
+                out.append({"doc_id": d["doc_id"], "member": is_member, "template_id": ti,
+                            "query": tpl.format(text=text)})
     return out
 
 

@@ -195,3 +195,8 @@ def test_similarity_ceiling_and_keyword_mia():
     q = mia_queries(mem, [], ["{text}"], 5, 0, keywords=2)
     kw = {x["doc_id"]: set(x["query"].split()) for x in q}
     assert kw["m"] == {"zebra", "quantum"} and len(kw["m2"]) == 2  # en nadir (belge frekansı) 2 kelime
+    # şablon kelimeleri belgede geçiyorsa bütçeden düşülür: toplam ortak <= keywords
+    from pragma.defenses import QueryOverlapExclusion
+    docs = [{"doc_id": "x", "is_canary": False, "text": " ".join(f"word{i}" for i in range(40)) + " this context answer"}]
+    for r in mia_queries(docs, [], ['Does this: "{text}" appear in the context? Answer Yes or No.'], 1, 0, keywords=14):
+        assert QueryOverlapExclusion(min_shared=15).apply([{**docs[0], "score": 1.0}], query=r["query"])  # düşmez
