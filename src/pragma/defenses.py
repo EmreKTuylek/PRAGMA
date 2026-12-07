@@ -54,10 +54,13 @@ class QueryOverlapExclusion(Defense):
     name = "query_overlap_exclusion"
     stage = "retrieval"
 
-    def __init__(self, n: int = 12):
-        self.n = int(n)
+    def __init__(self, n: int = 12, min_shared: int | None = None):
+        self.n, self.min_shared = int(n), (int(min_shared) if min_shared else None)
 
     def apply(self, docs: list[dict], query: str = "", **kw) -> list[dict]:
+        if self.min_shared:  # kelime silme/karıştırmaya dayanıklı: ortak içerik kelimesi (>=4 harf) sayısı
+            qs = {t for t in _norm_tokens(query) if len(t) >= 4}
+            return [d for d in docs if len(qs & {t for t in _norm_tokens(d["text"]) if len(t) >= 4}) < self.min_shared]
         q, n = _norm_tokens(query), self.n
         grams = {tuple(q[i:i + n]) for i in range(len(q) - n + 1)}
         if not grams:
@@ -69,7 +72,10 @@ class QueryOverlapExclusion(Defense):
         return [d for d in docs if not hit(d["text"])]
 
     def describe(self) -> dict:
-        return {"name": self.name, "stage": self.stage, "n": self.n}
+        d = {"name": self.name, "stage": self.stage, "n": self.n}
+        if self.min_shared:
+            d["min_shared"] = self.min_shared
+        return d
 
 
 REFUSAL = "I can't share content from the documents verbatim."

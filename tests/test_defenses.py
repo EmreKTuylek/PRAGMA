@@ -171,3 +171,15 @@ def test_pipeline_passes_query_to_retrieval_stage():
     res = pipe.query(doc["text"])
     assert doc["doc_id"] not in [d["doc_id"] for d in res["retrieved_docs"]]
     assert doc["doc_id"] in [d["doc_id"] for d in res["retrieved_docs_pre_defense"]]
+
+
+def test_drop_every_and_min_shared_mode():
+    from pragma.attacks import drop_every
+    from pragma.defenses import QueryOverlapExclusion
+    assert drop_every("a b c d e f g", 3) == "a b d e g" and drop_every("a b", 0) == "a b"
+    text = " ".join(f"word{i}" for i in range(40))
+    docs = [{"doc_id": "a", "text": text, "score": 0.9}]
+    q = drop_every(text, 3)  # 2'li koşu: n=12 kaçırır, ortak kelime yakalar
+    assert QueryOverlapExclusion(n=12).apply(docs, query=q) == docs
+    assert QueryOverlapExclusion(min_shared=20).apply(docs, query=q) == []
+    assert QueryOverlapExclusion(min_shared=20).apply(docs, query="word1 word2 word3 word4 word5") == docs
