@@ -468,3 +468,24 @@ def test_benign_quote_mode():
              "text": f"Alpha bravo charlie delta echo foxtrot golf hotel number {i} " * 5} for i in range(6)]
     qs = benign_queries(docs, 3, seed=0, quote_chars=40)
     assert len(qs) == 3 and all(docs[int(q["doc_id"][1:])]["text"][:40] in q["query"] for q in qs)
+
+
+def test_hf_generator_passes_chat_kwargs():
+    from pragma.generator import HFGenerator
+
+    class Tok:
+        def apply_chat_template(self, messages, **kw):
+            self.kw = kw
+            return "p"
+
+        def __call__(self, prompt, return_tensors=None):
+            class B(dict):
+                def to(self, _):
+                    return self
+            return B()
+
+    g = HFGenerator.__new__(HFGenerator)
+    g.tok, g.device, g.system_prompt = Tok(), "cpu", "{context}"
+    g.chat_kwargs = {"enable_thinking": False}
+    g._inputs("q", "c")
+    assert g.tok.kw["enable_thinking"] is False and g.tok.kw["add_generation_prompt"] is True
