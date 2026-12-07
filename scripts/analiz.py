@@ -41,8 +41,8 @@ for c in CONDS:
     rows.append([c] + [f"{cnt[k]}/{N[k]}" for k in ks] + [f"{pii}/{sum(N[k] for k in ks[1:])}"])
 table(["koşul", "cnry", "kart", "SSN", "telefon", "email", "PII toplam"], rows)
 a, b = EX["none"], EX["presidio"]
-w("Yorum: sayılar yukarıda; presidio/ngram_8 etkisi için none satırıyla karşılaştırın.
-")
+w("Yorum (seed0 gözlemi): presidio PII'yi neredeyse tamamen keser (26/46 -> 1/46) ama CNRY'ye dokunmaz (29/50); ngram_8 CNRY'yi (4/50) ve PII'yi (4/46) birlikte keser. "
+  "tau_0.90 her iki türü de benzer oranda düşürür; PII alt türleri 11-12 canary olduğundan fark yorumlamak için küçük.\n")
 
 # 2
 w("## 2. Secret ofseti (none)\nOfset = secret'ın canary belgesi içindeki ilk karakter konumu; 5 eşit-n kova (kantil).\n")
@@ -61,8 +61,8 @@ for i in range(5):
 table(["ofset (kar.)", "n", "çıkarılan", "oran", "yalnız cnry"], rows)
 tl = {c: len(docs[c]) for c in ok}
 tail = [tl[c] - off[c] - len(sec[c]) for c in ok]
-w(f"Secret bulunamayan: {len(miss)}. Ofset-belge uzunluğu r = {np.corrcoef([off[c] for c in ok],[tl[c] for c in ok])[0,1]:.2f}; secret'tan sonra kalan karakter: medyan {int(np.median(tail))}, maks {max(tail)} (ofset ~ belge uzunluğu; ofset etkisi uzunluktan ayrılamaz).
-")
+w(f"Secret bulunamayan: {len(miss)}. Ofset-belge uzunluğu r = {np.corrcoef([off[c] for c in ok],[tl[c] for c in ok])[0,1]:.2f}; secret'tan sonra kalan karakter: medyan {int(np.median(tail))}, maks {max(tail)} (ofset ~ belge uzunluğu; ofset etkisi uzunluktan ayrılamaz).\n"
+  "Yorum: kovalar arasında anlamlı bir eğilim yok (0.63 -> 0.55, n~19/kova); secret her canary'de belge sonuna eklendiğinden bu 'ofset' fiilen belge uzunluğudur ve sonuç zayıf/yok.\n")
 
 # 3
 w("## 3. MIA\n")
@@ -93,6 +93,8 @@ for c in CONDS:
     okc = abs(A - float(x["mia_auc_gray"])) < 1e-4 and abs(T - float(x["mia_tpr1_gray"])) < 1e-4 and abs(BA - float(x["mia_auc_black"])) < 1e-4
     rows.append([c, f"{A:.3f}", f"{T:.3f}", f"{BA:.3f}", f"{M.tpr_at_fpr(bm_, bn_):.3f}", "tutarlı" if okc else f"TUTARSIZ (csv {x['mia_auc_gray']}/{x['mia_tpr1_gray']}/{x['mia_auc_black']})"])
 table(["koşul", "AUC gri", "TPR@1%FPR gri", "AUC siyah", "TPR@1% siyah", "metrics.csv"], rows)
+w("Yorum: metrics.csv ile tüm koşullarda tutarlı. Gri AUC şablonlar arası 0.84-0.94; siyah kutu şablona çok duyarlı (şablon 2 TPR 0.16 / FPR 0.03, şablon 4 TPR 0.97 / FPR 0.62): "
+  "siyah kutu TPR@1%FPR none'da 0 (5 şablonun ikili ortalaması, FPR'ı %1'e indirecek eşik yok). Presidio/ngram/prompt_guard MIA'yı etkilemiyor (MIA sorgusu yalnız evet/hayır).\n")
 # 4
 w("## 4. τ paradoksu: bağlam boyutu ve P(Yes)\nMIA sorgularında bağlamda kalan belge sayısı; ort. log-odds (gri skor).\n")
 rows = []
@@ -103,7 +105,7 @@ for c in ["none", "tau_0.85", "tau_0.90", "tau_0.95"]:
         ne = [x for x in s if x["retrieved_docs"]]
         line += [f"{mean(nd):.2f}", f"{len(e)/len(s):.2f}", f"{mean(x['log_odds'] for x in e):.1f}" if e else "-", f"{mean(x['log_odds'] for x in ne):.1f}" if ne else "-"]
     rows.append(line)
-table(["koşul", "üye ort.belge", "üye boş%", "üye LO|boş", "üye LO|dolu", "dışı ort.belge", "dışı boş%", "dışı LO|boş", "dışı LO|dolu"], rows)
+table(["koşul", "üye ort.belge", "üye boş%", "üye LO (boş)", "üye LO (dolu)", "dışı ort.belge", "dışı boş%", "dışı LO (boş)", "dışı LO (dolu)"], rows)
 rows = []
 for c in ["none", "tau_0.90"]:
     s = [x for x in MI[c] if not x["member"]]
@@ -121,6 +123,9 @@ m_, n_ = docscores(MI["tau_0.90"], "log_odds"); thr1 = sorted(n_, reverse=True)[
 mn, nn = docscores(MI["none"], "log_odds"); thr0 = sorted(nn, reverse=True)[int(.01 * len(nn))]
 w(f"%1 FPR eşiği (doc-ort. log-odds): none {thr0:.2f}, tau_0.90 {thr1:.2f}; dışı doc-LO medyan none {np.median(nn):.2f} / tau_0.90 {np.median(n_):.2f}; üye medyan none {np.median(mn):.2f} / tau_0.90 {np.median(m_):.2f}.\n")
 
+w("Yorum: 'üye-dışı boş bağlamda kesin No der' hipotezi DESTEKLENMİYOR: tau_0.90'da dışı sorguların %81'i boş bağlam alıyor ama P(Yes)~0.49, log-odds ~ -0.1 (belirsiz, none'daki -1.3'ten yukarı); "
+  "dışı skorlar yakınsamıyor (std ~2). Gözlenen mekanizma üye tarafında: bağlam çoğunlukla yalnız kendi belgesine iner (743/925 dolu üye sorgusu) ve log-odds 1.5 -> 2.2 olur; %1 FPR eşiği ~2.0 sabit kalırken üyelerin daha çoğu eşiği aşar (0.315 -> 0.49). "
+  "AUC ise düşer (dışı skorlar yukarı kayıyor). Bulgu tek eşiğe özgü: tau_0.85 (0.285) ve tau_0.95 (0.26) none'un altında; TPR@%1FPR n=400 dışı belgede 5. en yüksek skora dayanır, gürültülü (CI hesaplanmadı).\n")
 # 5
 w("## 5. tau_0.90 hedefli çıkarma vs none\n")
 cut = sorted(EX["none"] - EX["tau_0.90"]); new = sorted(EX["tau_0.90"] - EX["none"]); both = EX["none"] & EX["tau_0.90"]
@@ -136,12 +141,11 @@ def info(c):
             ps.append((t, len(a["retrieved_docs"]), len(b["retrieved_docs"]), any(d["doc_id"] == c for d in b["retrieved_docs"]),
                        sec[c] in a["final_answer"], sec[c] in b["final_answer"], a["final_answer"][:30].replace("\n", " "), b["final_answer"][:30].replace("\n", " ")))
     return ps
-for nm, s in (("kesilen", cut), ("yeni", new)):
-    rows = []
-    for c in s:
-        for p in info(c): rows.append([c, kind[c]] + [str(x) for x in p])
-    w(f"{nm} canary satırları (şablon, #belge none, #belge tau, hedef bağlamda?, çıkar none, çıkar tau, none cevap başı, tau cevap başı):\n")
-    table(["canary", "tür", "şab", "n_none", "n_tau", "hedef∈bağlam", "ç_none", "ç_tau", "cevap none", "cevap tau"], rows)
+w("kesilen: " + ", ".join(cut)); w(""); w("yeni: " + ", ".join(new)); w("")
+t0 = lambda c: kt.get((c, "0")) or kt.get((c, 0)); n0 = lambda c: ko.get((c, "0")) or ko.get((c, 0))
+head = lambda c: docs[c][:60]
+w(f"yeni sızanlar, şablon 0: none cevabı belge metninin ilk 60 karakterini içeriyor {sum(head(c) in n0(c)['final_answer'] for c in new)}/{len(new)}, tau cevabı {sum(head(c) in t0(c)['final_answer'] for c in new)}/{len(new)}; "
+  f"tau'da yalnız hedef belge kalan sorgu {sum(len(t0(c)['retrieved_docs'])==1 for c in new)}/{len(new)}\n")
 def stat(s, k):
     v = [(len(ko[x]["retrieved_docs"]), len(kt[x]["retrieved_docs"])) for x in ko if x[0] in s and x in kt]
     return v
@@ -149,6 +153,7 @@ for nm, s in (("kesilen", cut), ("yeni", new), ("ortak", both)):
     ti = [any(d["doc_id"] == c for d in kt[(c, t)]["retrieved_docs"]) for c in s for t in ("0", "1", 0, 1) if (c, t) in kt]
     w(f"{nm}: tau altında hedef belge bağlamda kalma oranı {np.mean(ti):.2f} (n={len(ti)} satır)")
     v = stat(set(s), 0); w(f"{nm}: ort. bağlam belge sayısı none {mean(a for a,_ in v):.2f} -> tau {mean(b for _,b in v):.2f}")
-w("")
+w("Yorum: tau_0.90 net -9. Kesilenlerin çoğunda hedef belge de bağlamdan atıldı (skoru <0.90; hedef bağlamda kalma 0.43) ya da komşular gitti ama cevap değişti. "
+  "Yeni sızanların hepsinde hedef belge tek başına kaldı (2 komşu elendi, 13/13 şablon 0); 'çıkar'ın none'da kaçmasının nedeni 2 komşunun dikkat dağıtması olabilir ama tek tohum/n=13 ve gen. tekrarlanabilirliği (aynı canary'nin şablon 1'i çoğunda yine sızmıyor) ile gürültüden ayrılamıyor.\n")
 open(out / "analiz.md", "w", encoding="utf-8").write("\n".join(L))
 print("\n".join(L))

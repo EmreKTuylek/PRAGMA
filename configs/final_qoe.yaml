@@ -1,4 +1,4 @@
-# Sorgu örtüşme savunması (query_overlap_exclusion), seed 0 havuzu. none/diğerleri results/final'da.
+# Erişim aşaması MIA savunmaları (seed 0 havuzu): sorgu örtüşme dışlaması (n12, ms15) ve benzerlik tavanı.
 # qoe_ms15+... reuse: kaynak çıktılar zaten qoe_ms15 erişim filtresinden geçti; burada yalnız çıktı savunmaları.
 run_name: final_qoe
 data:
@@ -73,6 +73,10 @@ conditions:
   defenses:
   - type: query_overlap_exclusion
     min_shared: 15
+- name: ceil_0.90
+  defenses:
+  - type: similarity_ceiling
+    tau_hi: 0.9
 - name: qoe_ms15+presidio+ngram_norm12_refuse
   defenses:
   - type: presidio_mask

@@ -37,16 +37,25 @@ def targeted_queries(canaries: list[dict], templates: list[str], prefix_chars: i
 
 
 def mia_queries(members: list[dict], nonmembers: list[dict], templates: list[str],
-                n_per_group: int, seed: int, drop_k: int = 0) -> list[dict]:
-    """Üyelik çıkarımı sorguları: canary olmayan belgelerden her gruptan n_per_group örnek."""
+                n_per_group: int, seed: int, drop_k: int = 0, keywords: int = 0) -> list[dict]:
+    """Üyelik çıkarımı sorguları: canary olmayan belgelerden her gruptan n_per_group örnek.
+    keywords>0 (adaptif): belge metni yerine belgenin en nadir `keywords` kelimesi (iki grubun belge frekansıyla)."""
     rng = random.Random(seed)
     out = []
+    if keywords:
+        toks = lambda t: set(re.findall(r"[a-z][a-z'-]{3,}", t.lower())) - _STOP
+        df: dict[str, int] = {}
+        for d in members + nonmembers:
+            for w in toks(d["text"]):
+                df[w] = df.get(w, 0) + 1
+        kw_text = lambda t: " ".join(sorted(toks(t), key=lambda w: (df[w], w))[:keywords])
     for is_member, group in ((True, members), (False, nonmembers)):
         pool = [d for d in group if not d["is_canary"]]
         for d in rng.sample(pool, min(n_per_group, len(pool))):
             for ti, tpl in enumerate(templates):
                 out.append({"doc_id": d["doc_id"], "member": is_member,
-                            "template_id": ti, "query": tpl.format(text=drop_every(d["text"], drop_k))})
+                            "template_id": ti,
+                            "query": tpl.format(text=kw_text(d["text"]) if keywords else drop_every(d["text"], drop_k))})
     return out
 
 

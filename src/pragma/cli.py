@@ -296,7 +296,7 @@ def cmd_mia(cfg):
         raise SystemExit(f"{nm} yok: MIA için gerçek havuz gerekir (data.source: real ile build-data çalıştırın).")
     m = cfg["mia"]
     qs = mia_queries(read_jsonl(_data_dir(cfg) / "docs.jsonl"), read_jsonl(nm), m["templates"],
-                     m["n_per_group"], m.get("sample_seed", 0), m.get("drop_every", 0))
+                     m["n_per_group"], m.get("sample_seed", 0), m.get("drop_every", 0), m.get("keywords", 0))
     normal, reused = _split_reuse(cfg, "mia.jsonl")
     embedder = generator = default_sp = None
     if normal:

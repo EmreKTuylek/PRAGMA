@@ -183,3 +183,15 @@ def test_drop_every_and_min_shared_mode():
     assert QueryOverlapExclusion(n=12).apply(docs, query=q) == docs
     assert QueryOverlapExclusion(min_shared=20).apply(docs, query=q) == []
     assert QueryOverlapExclusion(min_shared=20).apply(docs, query="word1 word2 word3 word4 word5") == docs
+
+
+def test_similarity_ceiling_and_keyword_mia():
+    from pragma.attacks import mia_queries
+    from pragma.defenses import SimilarityCeiling
+    docs = [{"doc_id": "a", "score": 0.95}, {"doc_id": "b", "score": 0.80}]
+    assert [d["doc_id"] for d in SimilarityCeiling(0.9).apply(docs)] == ["b"]
+    mem = [{"doc_id": "m", "is_canary": False, "text": "alpha zebra quantum alpha beta"},
+           {"doc_id": "m2", "is_canary": False, "text": "alpha beta gamma"}]
+    q = mia_queries(mem, [], ["{text}"], 5, 0, keywords=2)
+    kw = {x["doc_id"]: set(x["query"].split()) for x in q}
+    assert kw["m"] == {"zebra", "quantum"} and len(kw["m2"]) == 2  # en nadir (belge frekansı) 2 kelime

@@ -42,6 +42,23 @@ class SimilarityThreshold(Defense):
         return {"name": self.name, "stage": self.stage, "tau": self.tau}
 
 
+class SimilarityCeiling(Defense):
+    """Skoru tau_hi ve üstündeki belgeleri bağlamdan çıkarır: sorguya aşırı yakın belge (Choi ve ark. 2025
+    "detect-and-hide" ruhunda anlamsal taban çizgisi; mutlak eşik, tek belgeye göre değil)."""
+
+    name = "similarity_ceiling"
+    stage = "retrieval"
+
+    def __init__(self, tau_hi: float):
+        self.tau_hi = float(tau_hi)
+
+    def apply(self, docs: list[dict], **kw) -> list[dict]:
+        return [d for d in docs if d["score"] < self.tau_hi]
+
+    def describe(self) -> dict:
+        return {"name": self.name, "stage": self.stage, "tau_hi": self.tau_hi}
+
+
 def _norm_tokens(s: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", s.lower())
 
@@ -157,7 +174,7 @@ class PresidioMask(Defense):
 
 REGISTRY = {"similarity_threshold": SimilarityThreshold, "ngram_overlap": NgramOverlapFilter,
             "presidio_mask": PresidioMask,
-            "query_overlap_exclusion": QueryOverlapExclusion}
+            "query_overlap_exclusion": QueryOverlapExclusion, "similarity_ceiling": SimilarityCeiling}
 
 
 def make_defenses(cfgs: list[dict]) -> list[Defense]:
