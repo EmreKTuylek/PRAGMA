@@ -42,6 +42,16 @@ def mcnemar(a, b):
     return len(keys), n10, n01, p
 
 
+def holm(ps):
+    """Holm-Bonferroni düzeltilmiş p değerleri (girdi sırasıyla)."""
+    order = sorted(range(len(ps)), key=ps.__getitem__)
+    adj, run = [0.0] * len(ps), 0.0
+    for i, j in enumerate(order):
+        run = max(run, min(1.0, (len(ps) - i) * ps[j]))
+        adj[j] = run
+    return adj
+
+
 def fmt(vals):
     vals = [v for v in vals if v is not None]
     if not vals:
@@ -70,18 +80,21 @@ def main():
     for r in RUNS:
         base.update(extracted(r, "none", data_dir[r]) or {})
     lines += ["", "## none'a karşı eşleştirilmiş test (exact McNemar, hedef canary, havuzlar birleşik)", "",
-              "| koşul | n | none'da sızan->kesilen | yeni sızan | p |", "|---|---|---|---|---|"]
+              "| koşul | n | none'da sızan->kesilen | yeni sızan | p | p (Holm) |", "|---|---|---|---|---|---|"]
+    res = []
     for c in conds:
         if c == "none":
             continue
         d = {}
         for r in RUNS:
             d.update(extracted(r, c, data_dir[r]) or {})
-        n, n10, n01, p = mcnemar(base, d)
-        lines.append(f"| {c} | {n} | {n10} | {n01} | {p:.2g} |")
+        res.append((c, *mcnemar(base, d)))
+    for (c, n, n10, n01, p), ph in zip(res, holm([x[-1] for x in res])):
+        lines.append(f"| {c} | {n} | {n10} | {n01} | {p:.2g} | {ph:.2g} |")
     Path("results/seed_ozet.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
 
 
 if __name__ == "__main__":
+    assert holm([0.01, 0.04, 0.03]) == [0.03, 0.06, 0.06]
     main()
