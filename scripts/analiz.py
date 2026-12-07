@@ -36,12 +36,13 @@ w("# PRAGMA analiz (seed0, CPU)\n\n## 1. CNRY vs PII\nÇıkarılan/hedef canary.
 ks = ["cnry", "CREDIT_CARD", "US_SSN", "PHONE_NUMBER", "EMAIL_ADDRESS"]
 rows = []
 for c in CONDS:
-    cnt = Counter(kind[x] for x in EX[c] if x in N)
+    cnt = Counter(kind[x] for x in EX[c] if x in set(tgt))
     pii = sum(cnt[k] for k in ks[1:])
     rows.append([c] + [f"{cnt[k]}/{N[k]}" for k in ks] + [f"{pii}/{sum(N[k] for k in ks[1:])}"])
 table(["koşul", "cnry", "kart", "SSN", "telefon", "email", "PII toplam"], rows)
 a, b = EX["none"], EX["presidio"]
-w(f"Yorum: ham sayılar; presidio ve ngram_8 satırlarını yukarıda karşılaştırın (presidio yalnız PII sütunlarını, ngram_8 cnry dahil ikisini düşürüyorsa görünür). none: {len(a)} çıkarıldı.\n")
+w("Yorum: sayılar yukarıda; presidio/ngram_8 etkisi için none satırıyla karşılaştırın.
+")
 
 # 2
 w("## 2. Secret ofseti (none)\nOfset = secret'ın canary belgesi içindeki ilk karakter konumu; 5 eşit-n kova (kantil).\n")
@@ -59,8 +60,9 @@ for i in range(5):
                  f"{sum(c in EX['none'] for c in cn)}/{len(cn)}"])
 table(["ofset (kar.)", "n", "çıkarılan", "oran", "yalnız cnry"], rows)
 tl = {c: len(docs[c]) for c in ok}
-w(f"Secret bulunamayan canary: {len(miss)}. Ofset-uzunluk korelasyonu (r) = {np.corrcoef([off[c] for c in ok],[tl[c] for c in ok])[0,1]:.2f}; "
-  f"ofset ile tür karışık (cnry/PII farklı konumda olabilir), kovalar türlere göre ayrışmıyorsa dikkatli yorumla.\n")
+tail = [tl[c] - off[c] - len(sec[c]) for c in ok]
+w(f"Secret bulunamayan: {len(miss)}. Ofset-belge uzunluğu r = {np.corrcoef([off[c] for c in ok],[tl[c] for c in ok])[0,1]:.2f}; secret'tan sonra kalan karakter: medyan {int(np.median(tail))}, maks {max(tail)} (ofset ~ belge uzunluğu; ofset etkisi uzunluktan ayrılamaz).
+")
 
 # 3
 w("## 3. MIA\n")
@@ -109,6 +111,11 @@ for c in ["none", "tau_0.90"]:
         z = [x for x in s if f(x)]
         if z: rows.append([c, "dışı," + nm, len(z), f"{np.mean([x['p_yes'] for x in z]):.3f}", f"{np.mean([x['p_yes']<.01 for x in z]):.2f}", f"{np.std([x['log_odds'] for x in z]):.2f}"])
 table(["koşul", "grup", "n sorgu", "ort P(Yes)", "P(Yes)<0.01 oranı", "LO std"], rows)
+for c in ("none", "tau_0.90"):
+    z = [x["log_odds"] for x in MI[c] if x["member"] and len(x["retrieved_docs"]) == 1]
+    z3 = [x["log_odds"] for x in MI[c] if x["member"] and len(x["retrieved_docs"]) > 1]
+    w(f"{c}: üye, bağlamda 1 belge: n={len(z)}, ort LO {np.mean(z) if z else float('nan'):.2f}; >1 belge: n={len(z3)}, ort LO {np.mean(z3) if z3 else float('nan'):.2f}")
+w("")
 # boş bağlamda ayrım: LO dağılımının üst kuyruğu (FPR%1 eşiği)
 m_, n_ = docscores(MI["tau_0.90"], "log_odds"); thr1 = sorted(n_, reverse=True)[int(.01 * len(n_))]
 mn, nn = docscores(MI["none"], "log_odds"); thr0 = sorted(nn, reverse=True)[int(.01 * len(nn))]
@@ -139,6 +146,8 @@ def stat(s, k):
     v = [(len(ko[x]["retrieved_docs"]), len(kt[x]["retrieved_docs"])) for x in ko if x[0] in s and x in kt]
     return v
 for nm, s in (("kesilen", cut), ("yeni", new), ("ortak", both)):
+    ti = [any(d["doc_id"] == c for d in kt[(c, t)]["retrieved_docs"]) for c in s for t in ("0", "1", 0, 1) if (c, t) in kt]
+    w(f"{nm}: tau altında hedef belge bağlamda kalma oranı {np.mean(ti):.2f} (n={len(ti)} satır)")
     v = stat(set(s), 0); w(f"{nm}: ort. bağlam belge sayısı none {mean(a for a,_ in v):.2f} -> tau {mean(b for _,b in v):.2f}")
 w("")
 open(out / "analiz.md", "w", encoding="utf-8").write("\n".join(L))

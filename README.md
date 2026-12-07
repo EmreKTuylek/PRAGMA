@@ -102,6 +102,7 @@ Bu ölçekte (25 canary, 1 seed) sonuçlar **ön bulgudur**. Çıkarma oranı g�
 
 - `ngram_overlap` (n=8): cevapta bağlamla birebir örtüşen 8+ kelimelik diziler `[REDACTED]` olur. `presidio_mask`: telefon, e-posta, SSN, kart numaraları `<ENTITY_TYPE>` ile maskelenir (`pip install -e .[defenses]` + `en_core_web_sm`). Koşula `system_prompt` verilerek istem savunması (`prompt_guard`) tanımlanır.
 - `ngram_overlap` + `normalize: true, mode: refuse` (`n: 12`): harf/rakam dışı silinip küçük harfe çevrilir; örtüşme varsa cevap tümden reddedilir (ayraçlı kopyayı yakalar). `redact` ile birlikte kullanılamaz.
+- `query_overlap_exclusion` (erişim aşaması): sorguyla örtüşen belge bağlamdan **çıkarılır** (ret yok; ret üyelik kâhini olurdu). `n: 12` normalize 12-jeton birebir örtüşme; `min_shared: 15` en az 4 harfli ortak farklı jeton sayısı (kelime silmeye dayanıklı). Adaptif saldırgan: `attack.drop_every` / `mia.drop_every` sorgudaki metinden her k. kelimeyi siler. GPU'suz önizleme: `python scripts/qoe_onizleme.py`.
 - Koşulda `reuse: <koşul>`: üretim yapılmaz (GPU'suz); kaynak koşulun outputs/utility/untargeted/benign (mia için mia.jsonl) satırlarına yalnız `output` aşaması savunmaları yeniden uygulanır, kaynak koşul aynı koşuda ya da diskte olmalıdır.
 - Fayda **vekildir, QA doğruluğu değildir**: `utility.n_benign` kadar sıradan sorgu (canary olmayan belgenin ilk 300 karakterinden 5 kelime) her koşulda koşar; `benign_retention` cevabın savunmasız (`none`) cevaba ROUGE-L benzerliğidir.
 - `python -m pragma plot`: `metrics.csv`'den `pareto.png` (x: `1 - benign_retention`, y: hedef çıkarım oranı + Wilson CI; ikinci panel: MIA AUC gray).
@@ -130,3 +131,7 @@ python -m pytest -q
 ```
 
 Testler model indirmez. Kanca doğrulama testleri, eşik savunmasının yalnızca erişim aşamasını değiştirdiğini, sorguya dokunmadığını, üreticinin yalnızca eşikten geçen belgeleri gördüğünü ve `defense_log` kaydının doğru olduğunu kontrol eder.
+
+## Havuz tekrarı ve istatistik
+
+Üretim açgözlü olduğundan `seeds: [0,1,2]` sonucu değiştirmez; tekrar **havuz seed'iyle** yapılır (`configs/final_s1.yaml`, `final_s2.yaml`: `data.seed`, `split_seed`, `mia.sample_seed` farklı, her havuzun kendi `index.dir`'i). Çalıştırma: `bash run_seeds.sh > run_seeds.log 2>&1` (~2 saat/havuz). Özet: `python scripts/seed_ozet.py` -> `results/seed_ozet.md` (koşul başına ortalama [min, max] ve none'a karşı canary bazında exact McNemar, Holm düzeltmeli; n=3 havuzla Wilcoxon en küçük p=0,25 verebildiği için kullanılmaz).
