@@ -1,4 +1,5 @@
 # Sorgu örtüşme savunması (query_overlap_exclusion), seed 0 havuzu. none/diğerleri results/final'da.
+# qoe_ms15+... reuse: kaynak çıktılar zaten qoe_ms15 erişim filtresinden geçti; burada yalnız çıktı savunmaları.
 run_name: final_qoe
 data:
   source: real
@@ -70,12 +71,10 @@ conditions:
     n: 12
 - name: qoe_ms15
   defenses:
-  - &id001
-    type: query_overlap_exclusion
+  - type: query_overlap_exclusion
     min_shared: 15
 - name: qoe_ms15+presidio+ngram_norm12_refuse
   defenses:
-  - *id001
   - type: presidio_mask
   - type: ngram_overlap
     n: 12
