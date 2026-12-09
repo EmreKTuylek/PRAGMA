@@ -377,7 +377,8 @@ def test_final_yaml_defenses_in_registry():
     names = [c["name"] for c in cfg["conditions"]]
     assert names == ["none", "tau_0.85", "tau_0.90", "tau_0.95", "presidio", "ngram_8",
                      "prompt_guard", "presidio+ngram_8", "tau_0.90+presidio",
-                     "ngram_norm12_refuse", "presidio+ngram_norm12_refuse"]
+                     "ngram_norm12_refuse", "presidio+ngram_norm12_refuse",
+                     "output_redaction", "output_redaction_ctx", "qr_rule", "qr_llm", "qr_llm+output_redaction"]
     assert all(d["type"] in REGISTRY for c in cfg["conditions"] for d in c["defenses"])
     assert cfg["utility"]["n_benign"] == 100 and cfg["generator"]["max_new_tokens"] == 512
     pg = next(c for c in cfg["conditions"] if c["name"] == "prompt_guard")["system_prompt"]

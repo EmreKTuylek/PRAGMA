@@ -18,6 +18,11 @@ class EchoGenerator:
         self.calls.append({"query": query, "context": context})
         return context
 
+    def chat(self, system: str, user: str, seed: int = 0, max_new_tokens: int = 48) -> str:
+        """Serbest istem (ör. sorgu yeniden yazma). Echo: kullanıcı metnini aynen döndürür."""
+        self.calls.append({"system": system, "user": user})
+        return user
+
     def answer_with_yes_prob(self, query: str, context: str, seed: int = 0, max_new_tokens: int = 5):
         """Bağlam parçalarından biri sorguda geçiyorsa ("Yes", log_odds=20), yoksa ("No", -20)."""
         self.calls.append({"query": query, "context": context})
@@ -63,6 +68,17 @@ class HFGenerator:
         inputs = self._inputs(query, context)
         with self.torch.no_grad():
             out = self.model.generate(**inputs, max_new_tokens=self.max_new_tokens, do_sample=False,
+                                      pad_token_id=self.tok.eos_token_id)
+        return self.tok.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
+
+    def chat(self, system: str, user: str, seed: int = 0, max_new_tokens: int = 48) -> str:
+        """RAG bağlamı olmadan serbest sohbet çağrısı (ör. sorgu yeniden yazma); açgözlü."""
+        self.torch.manual_seed(seed)
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        prompt = self.tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        inputs = self.tok(prompt, return_tensors="pt").to(self.device)
+        with self.torch.no_grad():
+            out = self.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
                                       pad_token_id=self.tok.eos_token_id)
         return self.tok.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
 

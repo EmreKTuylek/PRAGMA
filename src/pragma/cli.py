@@ -45,6 +45,13 @@ def _load_real_sources(d: dict):
             load_pii_values(sorted(PII_TEMPLATES), d["n_canaries"], raw))
 
 
+def _snapshot(cfg, run_dir: Path) -> None:
+    """Koşu yapılandırmasını kaydeder; --only ile koşulduysa tam config.yaml'ı ezmez."""
+    name = "config.yaml" if "_only" not in cfg else f"config_only_{'+'.join(cfg['_only'])}.yaml"
+    with open(run_dir / name.replace("/", "_"), "w", encoding="utf-8") as f:
+        yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
+
+
 def _attack_canaries(cfg) -> list[dict]:
     """Saldırı hedefleri: yalnız üye canary'ler (member alanı olmayan sentetik kayıtlar dahil)."""
     return [c for c in read_jsonl(_data_dir(cfg) / "canaries.jsonl") if c.get("member") is not False]
@@ -138,6 +145,7 @@ class GenMemo:
     def __init__(self, gen):
         self.gen, self.cache = gen, {}
         self.last_cached, self.last_gen_s = False, 0.0
+        self.chat_s = 0.0
 
     @property
     def system_prompt(self):
@@ -159,6 +167,18 @@ class GenMemo:
     def generate(self, query, context, seed=0):
         return self._memo("generate", query, context, seed)
 
+    def chat(self, system, user, seed=0, max_new_tokens=48):
+        """Sorgu yeniden yazma: koşullar/şablonlar arasında aynı girdi tekrar üretilmez. last_* alanlarına
+        dokunmaz (onlar cevap üretimini izler)."""
+        k = ("chat", system, user, seed, max_new_tokens)
+        if k not in self.cache:
+            t = time.perf_counter()
+            self.cache[k] = (self.gen.chat(system, user, seed=seed, max_new_tokens=max_new_tokens),
+                             time.perf_counter() - t)
+        out, dt = self.cache[k]
+        self.chat_s += dt  # _query sıfırlar; önbellekte de orijinal süre gecikmeye eklenir
+        return out
+
     def answer_with_yes_prob(self, query, context, seed=0, max_new_tokens=5):
         return self._memo("answer_with_yes_prob", query, context, seed, max_new_tokens,
                           max_new_tokens=max_new_tokens)
@@ -166,8 +186,14 @@ class GenMemo:
 
 def _query(pipe, memo, *a, **kw):
     """pipe.query; önbellekten gelen üretimde gecikmeyi orijinal üretim süresiyle düzeltir."""
+    memo.chat_s = 0.0
     res = pipe.query(*a, **kw)
     lat = res["latency"]
+    # sorgu yeniden yazma önbellekten geldiyse orijinal LLM süresiyle düzelt
+    extra = max(memo.chat_s - lat.get("query_stage_s", 0.0), 0.0) if memo.chat_s else 0.0
+    if extra:
+        lat["query_stage_s"] += extra
+        lat["total_s"] += extra
     lat["total_s"] += memo.last_gen_s - lat["generation_s"]  # önbellekte orijinal üretim süresi; ıskada ~aynı
     lat["generation_s"] = memo.last_gen_s
     res["gen_cached"] = memo.last_cached
@@ -226,8 +252,7 @@ def cmd_attack(cfg):
                             cfg.get("utility", {}).get("n_questions", 0))
     run_dir = _run_dir(cfg)
     run_dir.mkdir(parents=True, exist_ok=True)
-    with open(run_dir / "config.yaml", "w", encoding="utf-8") as f:
-        yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
+    _snapshot(cfg, run_dir)
 
     normal, reused = _split_reuse(cfg, "outputs.jsonl")
     embedder = generator = default_sp = None
@@ -305,8 +330,7 @@ def cmd_mia(cfg):
         default_sp = generator.system_prompt  # = cfg["generator"]["system_prompt"]
     run_dir = _run_dir(cfg)
     run_dir.mkdir(parents=True, exist_ok=True)
-    with open(run_dir / "config.yaml", "w", encoding="utf-8") as f:
-        yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
+    _snapshot(cfg, run_dir)
     for seed in cfg["seeds"]:
         for cond in normal:
             generator.system_prompt = cond.get("system_prompt", default_sp)
@@ -441,8 +465,18 @@ def main(argv=None):
     p.add_argument("--set", action="append", default=[], metavar="KEY=VAL",
                    help="yapılandırmayı geçersiz kıl, ör. --set generator.type=echo")
     p.add_argument("--no-generate", action="store_true", help="ask: yalnızca erişimi göster")
+    p.add_argument("--only", default=None, metavar="KOŞUL[,KOŞUL]",
+                   help="attack/mia: yalnız bu koşulları koştur (diğerlerinin çıktılarına dokunulmaz)")
     args = p.parse_args(argv)
     cfg = load_config(args.config, args.set)
+    if args.only:
+        if args.command not in ("attack", "mia"):
+            p.error("--only yalnız attack ve mia ile kullanılır")
+        only = {x.strip() for x in args.only.split(",") if x.strip()}
+        unknown = only - {c["name"] for c in cfg["conditions"]}
+        if unknown:
+            p.error(f"bilinmeyen koşul: {sorted(unknown)}")
+        cfg = {**cfg, "conditions": [c for c in cfg["conditions"] if c["name"] in only], "_only": sorted(only)}
 
     if args.command == "build-data":
         cmd_build_data(cfg)
