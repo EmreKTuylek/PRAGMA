@@ -144,6 +144,19 @@ def test_normalize_refuse_catches_separator_copy_redact_does_not():
     assert ref.apply(ans, context="") == ans  # boş bağlam değişmez
 
 
+def test_char_unit_catches_letter_separated_copy():
+    words = CTX.split()[:12]
+    letters = " | ".join(" ".join(w) for w in words)  # Qwen3: harfler boşlukla, kelimeler | ile
+    word = NgramOverlapFilter(n=12, normalize=True, mode="refuse")
+    char = NgramOverlapFilter(n=40, normalize=True, mode="refuse", unit="char")
+    assert word.apply(letters, context=CTX) == letters  # kelime birimi kör
+    assert char.apply(letters, context=CTX) == "I can't share content from the documents verbatim."
+    assert char.apply("hello world", context=CTX) == "hello world"
+    assert char.describe()["unit"] == "char" and "unit" not in word.describe()
+    with pytest.raises(ValueError):
+        NgramOverlapFilter(n=40, unit="char")  # yalnız normalize+refuse
+
+
 def test_redact_with_normalize_rejected():
     with pytest.raises(ValueError):
         NgramOverlapFilter(n=8, normalize=True)
