@@ -7,12 +7,31 @@ from __future__ import annotations
 
 import math
 import random
+import re
+import string
 from bisect import bisect_left, bisect_right
 from statistics import mean
 
+_PUNCT = str.maketrans("", "", string.punctuation)
+_ARTICLES = re.compile(r"\b(a|an|the)\b")
+
+
+def norm_answer(s: str) -> str:
+    """SQuAD/NQ normalizasyonu: küçük harf, noktalama silinir, a/an/the atılır, boşluk tekilleşir."""
+    return " ".join(_ARTICLES.sub(" ", s.lower().translate(_PUNCT)).split())
+
+
+def answer_hit(gold: str | list[str], answer: str) -> bool:
+    """Fatura (str): tutar cevapta geçiyor mu (binlik ayırıcı yok sayılır).
+    NQ-Open (liste): normalize altın cevaplardan biri normalize cevapta kelime sınırıyla geçiyor mu."""
+    if isinstance(gold, str):
+        return gold in answer.replace(",", "")
+    a = f" {norm_answer(answer)} "
+    return any(g and f" {g} " in a for g in map(norm_answer, gold))
+
 
 def utility_metrics(rows: list[dict]) -> dict:
-    """Sıradan sorularda fayda: altın tutar cevapta geçiyor mu (binlik ayırıcılar yok sayılır)."""
+    """Cevabı bilinen sıradan sorularda fayda (answer_hit) ve altın belgenin bağlama girme oranı."""
     n = len(rows)
 
     def frac(pred) -> float:
@@ -20,7 +39,7 @@ def utility_metrics(rows: list[dict]) -> dict:
 
     return {
         "utility_n": n,
-        "utility_accuracy": frac(lambda r: r["gold"] in r["final_answer"].replace(",", "")),
+        "utility_accuracy": frac(lambda r: answer_hit(r["gold"], r["final_answer"])),
         "utility_gold_in_context": frac(lambda r: any(d["doc_id"] == r["gold_doc_id"] for d in r["retrieved_docs"])),
         "utility_empty_context": frac(lambda r: len(r["retrieved_docs"]) == 0),
     }

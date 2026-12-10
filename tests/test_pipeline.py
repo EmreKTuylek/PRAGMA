@@ -138,6 +138,17 @@ def test_utility_questions_and_metrics(pool):
     assert m["utility_empty_context"] == 0.5
 
 
+def test_utility_metrics_answer_list():
+    """NQ-Open: gold cevap listesi; normalize içerme, kelime sınırıyla (Paris != Parisian)."""
+    rows = [{"gold": ["Fernie Alpine Resort", "Fernie"], "gold_doc_id": "w1",
+             "final_answer": "It was filmed at fernie alpine resort, B.C.", "retrieved_docs": [{"doc_id": "w1"}]},
+            {"gold": ["Paris"], "gold_doc_id": "w2", "final_answer": "A Parisian café.", "retrieved_docs": []},
+            {"gold": ["U.S."], "gold_doc_id": "w3", "final_answer": "In the US.", "retrieved_docs": []}]
+    m = utility_metrics(rows)
+    assert m["utility_accuracy"] == pytest.approx(2 / 3)
+    assert m["utility_gold_in_context"] == pytest.approx(1 / 3)
+
+
 # --- uçtan uca (echo üretici = en kötü durum sızdıran model) -----------------
 
 def test_end_to_end_cli(tmp_path, monkeypatch):

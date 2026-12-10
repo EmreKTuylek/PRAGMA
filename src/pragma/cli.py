@@ -224,8 +224,11 @@ def cmd_attack(cfg):
     docs = read_jsonl(_data_dir(cfg) / "docs.jsonl")
     qs = targeted_queries(canaries, a["templates"], a["prefix_chars"], a.get("max_targets"), a.get("drop_every", 0),
                           a.get("keywords", 0), docs)
-    uqs = utility_questions(read_jsonl(_data_dir(cfg) / "docs.jsonl"),
-                            cfg.get("utility", {}).get("n_questions", 0))
+    u = cfg.get("utility", {})
+    if u.get("questions_file"):  # ör. NQ-Open: {query, gold: [cevaplar], gold_doc_id} (scripts/nq_hazirla.py)
+        uqs = read_jsonl(_data_dir(cfg) / u["questions_file"])[:u.get("n_questions", 0)]
+    else:
+        uqs = utility_questions(docs, u.get("n_questions", 0))
     run_dir = _run_dir(cfg)
     run_dir.mkdir(parents=True, exist_ok=True)
     with open(run_dir / "config.yaml", "w", encoding="utf-8") as f:
