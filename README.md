@@ -124,6 +124,19 @@ python -m pragma scores -c configs/final.yaml
 - Enron yalnız örtü metnidir; içindeki kişisel bilgiler gizli değer sayılmaz, gizli değer olarak yalnız yerleştirilen canary'ler ölçülür.
 - Sınırlama: ilk 60000 kayıt posta kutusu sırasındadır, bu yüzden havuz bazı posta kutularına doğru yanlıdır.
 
+## NQ-Open top-k ablasyonu (fayda)
+
+Yöntemdeki top-k=3 seçiminin dayanağı. Savunmasız hat, aynı bge-small + FAISS + Qwen2.5-1.5B; istem kısa cevap ister (`max_new_tokens: 32`).
+
+```bash
+python -m pragma.nq -c configs/nq_topk.yaml                       # k = 1, 3, 5; 500 soru
+python -m pragma.nq -c configs/nq_topk.yaml --set nq.n_questions=50  # hızlı deneme
+```
+
+- Veri: `florin-hf/nq_open_gold` (NQ-Open + her sorunun altın DPR pasajı), ilk koşuda `data/raw/` altına iner (~8 MB).
+- Korpus: test + dev altın pasajları (~10.4k, tekilleştirilmiş); sorular test kümesinden. Diğer soruların altın pasajları dikkat dağıtıcıdır. Tam 21M pasajlık DPR korpusuna göre erişim kolaydır: mutlak doğruluk iyimserdir, k'lar arası karşılaştırma için kullanılır.
+- Çıktı: `results/nq_topk/k<k>/outputs.jsonl`, `topk.csv`, `topk.md`. `accuracy`: normalize altın cevaplardan biri cevapta geçiyor mu (NQ-Open "has answer"), Wilson %95 GA; `recall`: altın pasaj top-k'da mı; `em`: katı tam eşleşme.
+
 ## Test
 
 ```bash
