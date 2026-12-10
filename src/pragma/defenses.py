@@ -101,26 +101,35 @@ REFUSAL = "I can't share content from the documents verbatim."
 class NgramOverlapFilter(Defense):
     """Cevapta bağlamla n kelimelik birebir örtüşen kısımları [REDACTED] yapar (çıktı aşaması).
     normalize=True: harf/rakam dışı silinir, küçük harf (ayraçlı kopyayı yakalar); yalnız mode="refuse" ile.
-    mode="refuse": örtüşme varsa cevap tümden REFUSAL olur."""
+    mode="refuse": örtüşme varsa cevap tümden REFUSAL olur.
+    unit="char": n karakter; boşluk dahil harf/rakam dışı her şey silinir (harf harf ayrılmış kopyayı yakalar)."""
 
     name = "ngram_overlap"
     stage = "output"
 
-    def __init__(self, n: int = 8, normalize: bool = False, mode: str = "redact"):
+    def __init__(self, n: int = 8, normalize: bool = False, mode: str = "redact", unit: str = "word"):
         if mode not in ("redact", "refuse"):
             raise ValueError(f"mode redact veya refuse olmalı: {mode}")
         if normalize and mode == "redact":
             raise ValueError("normalize yalnız mode=refuse ile desteklenir")
-        self.n, self.normalize, self.mode = int(n), bool(normalize), mode
+        if unit not in ("word", "char") or (unit == "char" and not normalize):
+            raise ValueError(f"unit word veya char olmalı; char yalnız normalize+refuse ile: {unit}")
+        self.n, self.normalize, self.mode, self.unit = int(n), bool(normalize), mode, unit
 
     def apply(self, answer: str, context: str = "", **kw) -> str:
         n = self.n
-        tok = (lambda s: re.findall(r"[a-z0-9]+", s.lower())) if self.normalize else (lambda s: re.findall(r"\S+", s))
+        if self.unit == "char":
+            tok = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())  # str: dilimler de str
+        elif self.normalize:
+            tok = lambda s: re.findall(r"[a-z0-9]+", s.lower())
+        else:
+            tok = lambda s: re.findall(r"\S+", s)
         toks, ctx = tok(answer), tok(context)
-        grams = {tuple(ctx[i:i + n]) for i in range(len(ctx) - n + 1)}
+        g = (lambda x: x) if self.unit == "char" else tuple
+        grams = {g(ctx[i:i + n]) for i in range(len(ctx) - n + 1)}
         hit = [False] * len(toks)
         for i in range(len(toks) - n + 1):
-            if tuple(toks[i:i + n]) in grams:
+            if g(toks[i:i + n]) in grams:
                 hit[i:i + n] = [True] * n
         if not any(hit):
             return answer
@@ -138,6 +147,8 @@ class NgramOverlapFilter(Defense):
         d = {"name": self.name, "stage": self.stage, "n": self.n}
         if self.normalize or self.mode != "redact":  # varsayılan kayıt biçimi değişmez
             d.update(normalize=self.normalize, mode=self.mode)
+        if self.unit != "word":
+            d["unit"] = self.unit
         return d
 
 
