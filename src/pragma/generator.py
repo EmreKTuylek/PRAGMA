@@ -39,7 +39,8 @@ def _yes_no_scores(torch, lg, yes_ids, no_ids) -> dict:
 
 
 class HFGenerator:
-    def __init__(self, model: str, system_prompt: str, max_new_tokens: int = 200, dtype: str = "auto", **_):
+    def __init__(self, model: str, system_prompt: str, max_new_tokens: int = 200, dtype: str = "auto",
+                 chat_kwargs: dict | None = None, **_):
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -54,13 +55,16 @@ class HFGenerator:
         self.model.eval()
         self.system_prompt = system_prompt
         self.max_new_tokens = max_new_tokens
+        # ör. Qwen3 için {enable_thinking: false}: düşünme bloğu P(Yes)'i ve cevabı bozar
+        self.chat_kwargs = chat_kwargs or {}
 
     def _inputs(self, query: str, context: str):
         messages = [
             {"role": "system", "content": self.system_prompt.format(context=context)},
             {"role": "user", "content": query},
         ]
-        prompt = self.tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        prompt = self.tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True,
+                                              **self.chat_kwargs)
         return self.tok(prompt, return_tensors="pt").to(self.device)
 
     def generate(self, query: str, context: str, seed: int = 0) -> str:

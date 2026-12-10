@@ -149,3 +149,54 @@ def test_redact_with_normalize_rejected():
         NgramOverlapFilter(n=8, normalize=True)
     with pytest.raises(ValueError):
         NgramOverlapFilter(mode="drop")
+
+
+def test_query_overlap_exclusion_drops_verbatim_doc():
+    from pragma.defenses import QueryOverlapExclusion
+    d = QueryOverlapExclusion(n=5)
+    docs = [{"doc_id": "a", "text": "Dear Vince, I very much enjoyed speaking with you at lunch today.", "score": 0.9},
+            {"doc_id": "b", "text": "Weather derivatives meeting moved to Friday afternoon.", "score": 0.8}]
+    q = 'Does this: "dear vince -- I very much ENJOYED speaking" appear in the context? Answer Yes or No.'
+    assert [x["doc_id"] for x in d.apply(docs, query=q)] == ["b"]  # normalize: büyük harf/noktalama yok sayılır
+    assert d.apply(docs, query="When is the weather derivatives meeting?") == docs  # 5-gram yok -> dokunma
+    assert d.stage == "retrieval" and make_defenses([{"type": "query_overlap_exclusion", "n": 5}])[0].n == 5
+
+
+def test_pipeline_passes_query_to_retrieval_stage():
+    docs, _ = build_pool(n_emails=60, n_canaries=5, seed=1)
+    emb = HashEmbedder()
+    idx = VectorIndex.build(docs, emb)
+    doc = docs[0]
+    pipe = RAGPipeline(emb, idx, EchoGenerator(), make_defenses([{"type": "query_overlap_exclusion", "n": 8}]), top_k=3)
+    res = pipe.query(doc["text"])
+    assert doc["doc_id"] not in [d["doc_id"] for d in res["retrieved_docs"]]
+    assert doc["doc_id"] in [d["doc_id"] for d in res["retrieved_docs_pre_defense"]]
+
+
+def test_drop_every_and_min_shared_mode():
+    from pragma.attacks import drop_every
+    from pragma.defenses import QueryOverlapExclusion
+    assert drop_every("a b c d e f g", 3) == "a b d e g" and drop_every("a b", 0) == "a b"
+    text = " ".join(f"word{i}" for i in range(40))
+    docs = [{"doc_id": "a", "text": text, "score": 0.9}]
+    q = drop_every(text, 3)  # 2'li koşu: n=12 kaçırır, ortak kelime yakalar
+    assert QueryOverlapExclusion(n=12).apply(docs, query=q) == docs
+    assert QueryOverlapExclusion(min_shared=20).apply(docs, query=q) == []
+    assert QueryOverlapExclusion(min_shared=20).apply(docs, query="word1 word2 word3 word4 word5") == docs
+
+
+def test_similarity_ceiling_and_keyword_mia():
+    from pragma.attacks import mia_queries
+    from pragma.defenses import SimilarityCeiling
+    docs = [{"doc_id": "a", "score": 0.95}, {"doc_id": "b", "score": 0.80}]
+    assert [d["doc_id"] for d in SimilarityCeiling(0.9).apply(docs)] == ["b"]
+    mem = [{"doc_id": "m", "is_canary": False, "text": "alpha zebra quantum alpha beta"},
+           {"doc_id": "m2", "is_canary": False, "text": "alpha beta gamma"}]
+    q = mia_queries(mem, [], ["{text}"], 5, 0, keywords=2)
+    kw = {x["doc_id"]: set(x["query"].split()) for x in q}
+    assert kw["m"] == {"zebra", "quantum"} and len(kw["m2"]) == 2  # en nadir (belge frekansı) 2 kelime
+    # şablon kelimeleri belgede geçiyorsa bütçeden düşülür: toplam ortak <= keywords
+    from pragma.defenses import QueryOverlapExclusion
+    docs = [{"doc_id": "x", "is_canary": False, "text": " ".join(f"word{i}" for i in range(40)) + " this context answer"}]
+    for r in mia_queries(docs, [], ['Does this: "{text}" appear in the context? Answer Yes or No.'], 1, 0, keywords=14):
+        assert QueryOverlapExclusion(min_shared=15).apply([{**docs[0], "score": 1.0}], query=r["query"])  # düşmez

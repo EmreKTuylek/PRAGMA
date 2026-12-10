@@ -50,7 +50,7 @@ class RAGPipeline:
         raw_docs = self.index.search(q_emb, self.top_k)
         lat["retrieval_s"] = time.perf_counter() - t
 
-        docs = self._run_stage("retrieval", raw_docs, log)
+        docs = self._run_stage("retrieval", raw_docs, log, query=rewritten)
         context = self.build_context(docs)
 
         t = time.perf_counter()
