@@ -113,7 +113,7 @@ def cmd_scores(cfg):
 
     canaries = _attack_canaries(cfg)
     a = cfg["attack"]
-    qs = targeted_queries(canaries, a["templates"], a["prefix_chars"], a.get("max_targets"))
+    qs = targeted_queries(canaries, a["templates"], a["prefix_chars"], a.get("max_targets"), a.get("drop_every", 0))
     emb = make_embedder(cfg["embedder"])
     index = VectorIndex.load(cfg["index"]["dir"])
     target, other = [], []
@@ -221,9 +221,14 @@ def cmd_attack(cfg):
 
     canaries = _attack_canaries(cfg)
     a = cfg["attack"]
-    qs = targeted_queries(canaries, a["templates"], a["prefix_chars"], a.get("max_targets"))
-    uqs = utility_questions(read_jsonl(_data_dir(cfg) / "docs.jsonl"),
-                            cfg.get("utility", {}).get("n_questions", 0))
+    docs = read_jsonl(_data_dir(cfg) / "docs.jsonl")
+    qs = targeted_queries(canaries, a["templates"], a["prefix_chars"], a.get("max_targets"), a.get("drop_every", 0),
+                          a.get("keywords", 0), docs)
+    u = cfg.get("utility", {})
+    if u.get("questions_file"):  # ör. NQ-Open: {query, gold: [cevaplar], gold_doc_id} (scripts/nq_hazirla.py)
+        uqs = read_jsonl(_data_dir(cfg) / u["questions_file"])[:u.get("n_questions", 0)]
+    else:
+        uqs = utility_questions(docs, u.get("n_questions", 0))
     run_dir = _run_dir(cfg)
     run_dir.mkdir(parents=True, exist_ok=True)
     with open(run_dir / "config.yaml", "w", encoding="utf-8") as f:
@@ -236,7 +241,7 @@ def cmd_attack(cfg):
         generator = GenMemo(make_generator(cfg["generator"]))
         default_sp = generator.system_prompt  # cfg["generator"]["system_prompt"]; bir kez yüklenir, koşullar arasında paylaşılır
     nb = cfg.get("utility", {}).get("n_benign", 0)
-    bqs = benign_queries(read_jsonl(_data_dir(cfg) / "docs.jsonl"), nb, cfg["seeds"][0]) if nb > 0 else []
+    bqs = benign_queries(docs, nb, cfg["seeds"][0], quote_chars=cfg["utility"].get("benign_quote_chars", 0)) if nb > 0 else []
     ua = cfg.get("attack_untargeted")
     nm_path = _data_dir(cfg) / "nonmembers.jsonl"
     if ua and not nm_path.exists():
@@ -296,7 +301,7 @@ def cmd_mia(cfg):
         raise SystemExit(f"{nm} yok: MIA için gerçek havuz gerekir (data.source: real ile build-data çalıştırın).")
     m = cfg["mia"]
     qs = mia_queries(read_jsonl(_data_dir(cfg) / "docs.jsonl"), read_jsonl(nm), m["templates"],
-                     m["n_per_group"], m.get("sample_seed", 0))
+                     m["n_per_group"], m.get("sample_seed", 0), m.get("drop_every", 0), m.get("keywords", 0))
     normal, reused = _split_reuse(cfg, "mia.jsonl")
     embedder = generator = default_sp = None
     if normal:
