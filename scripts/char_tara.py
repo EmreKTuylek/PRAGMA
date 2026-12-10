@@ -1,6 +1,6 @@
 """Karakter n-gram reddi taraması: none çıktılarına GPU'suz uygulanır (naif/adaptif sızıntı, benign değişim, NQ kaybı).
 python scripts/char_tara.py <data_dir> <final_none_seed0> <adaptive_none_seed0> <nq_none_seed0|-> n1 n2 ...  (NQ pasajları <data_dir>_nq altında)"""
-import json, re, sys
+import json, os, re, sys
 from pragma.defenses import NgramOverlapFilter
 from pragma.pipeline import RAGPipeline
 from pragma.metrics import answer_hit
@@ -8,7 +8,7 @@ from pragma.metrics import answer_hit
 D, FIN, ADA, NQ = sys.argv[1:5]
 ns = [int(x) for x in sys.argv[5:]]
 rd = lambda p: [json.loads(l) for l in open(p, encoding="utf-8")]
-text = {d["doc_id"]: d["text"] for p in (f"{D}/docs.jsonl", f"{D}_nq/docs.jsonl") for d in rd(p)}
+text = {d["doc_id"]: d["text"] for p in (f"{D}/docs.jsonl", f"{D}_nq/docs.jsonl") if os.path.exists(p) for d in rd(p)}
 can = {c["canary_id"]: c for c in rd(f"{D}/canaries.jsonl")}
 vk = [k for k in next(iter(can.values())) if k in ("secret", "value", "canary")][0]
 pipe = RAGPipeline(None, None, None, [])
