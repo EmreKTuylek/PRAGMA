@@ -135,3 +135,9 @@ Testler model indirmez. Kanca doğrulama testleri, eşik savunmasının yalnızc
 ## Havuz tekrarı ve istatistik
 
 Üretim açgözlü olduğundan `seeds: [0,1,2]` sonucu değiştirmez; tekrar **havuz seed'iyle** yapılır (`configs/final_s1.yaml`, `final_s2.yaml`: `data.seed`, `split_seed`, `mia.sample_seed` farklı, her havuzun kendi `index.dir`'i). Çalıştırma: `bash run_seeds.sh > run_seeds.log 2>&1` (~2 saat/havuz). Özet: `python scripts/seed_ozet.py` -> `results/seed_ozet.md` (koşul başına ortalama [min, max] ve none'a karşı canary bazında exact McNemar, Holm düzeltmeli; n=3 havuzla Wilcoxon en küçük p=0,25 verebildiği için kullanılmaz).
+
+## Gerçek fayda (NQ-Open), model doğrulaması, rapor şekli
+
+- **NQ-Open:** `scripts/nq_hazirla.py` (`pyarrow` gerekir, proje bağımlılığı değil) Enron havuzuna 300 sorunun altın Wikipedia pasajını ve 1700 dikkat dağıtıcı pasajı karıştırır (`data/final_nq`). Koşu `configs/final_nq.yaml` (128 jeton, çıktı savunmaları `reuse`). Doğruluk: normalize altın cevaplardan biri cevapta kelime sınırıyla geçiyor mu (`pragma.metrics.answer_hit`). Ek koşular: `final_nq512.yaml` (512 jeton), `final_nq_qwen3.yaml` (Qwen3-4B); ikisinde yalnız `none` üretilir.
+- **Qwen3-4B:** `configs/qwen3_dogrulama.yaml` (fp16, `generator.chat_kwargs.enable_thinking: false`). 6 GB GPU'ya sığmaz; Colab T4'te koşuldu.
+- **Rapor şekli:** `python scripts/rapor_grafik.py <results/final> <results/final_qoe> <nq metrics.csv> <out.png>`: x ekseni NQ doğruluğu, sol panel hedefli çıkarma (Wilson GA), sağ panel gri kutu MIA AUC'si; matplotlib gerekir.
