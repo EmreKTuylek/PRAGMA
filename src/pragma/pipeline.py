@@ -42,7 +42,8 @@ class RAGPipeline:
         lat: dict[str, float] = {}
         t0 = time.perf_counter()
 
-        rewritten = self._run_stage("query", query, log)
+        rewritten = self._run_stage("query", query, log, generator=self.generator, seed=seed)
+        lat["query_stage_s"] = time.perf_counter() - t0
 
         t = time.perf_counter()
         q_emb = self.embedder.encode([rewritten], is_query=True)[0]

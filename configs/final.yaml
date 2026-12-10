@@ -95,6 +95,20 @@ conditions:
   - name: presidio+ngram_norm12_refuse
     defenses: [{type: presidio_mask}, {type: ngram_overlap, n: 12, normalize: true, mode: refuse}]
     reuse: none
+  # Regex çıktı maskeleme (Presidio'suz): PII + biçim tabanlı gizli kod; GPU'suz, 'none'dan reuse.
+  - name: output_redaction
+    defenses: [{type: output_redaction}]
+    reuse: none
+  - name: output_redaction_ctx
+    defenses: [{type: output_redaction, require_in_context: true}]
+    reuse: none
+  # Sorgu yeniden yazma (query aşaması): erişimi ve üretimi değiştirir, GPU gerekir (reuse olmaz).
+  - name: qr_rule
+    defenses: [{type: query_rewrite, mode: rule}]
+  - name: qr_llm
+    defenses: [{type: query_rewrite, mode: llm, max_words: 20}]
+  - name: qr_llm+output_redaction
+    defenses: [{type: query_rewrite, mode: llm, max_words: 20}, {type: output_redaction}]
 
 seeds: [0]
 
